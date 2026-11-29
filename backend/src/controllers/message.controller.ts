@@ -58,7 +58,7 @@ export async function getMessages(request: FastifyRequest, reply: FastifyReply) 
       caption: msg.caption,
       status: msg.status,
       reactions: msg.reactions || [],
-      replyTo: msg.replyTo
+      replyTo: msg.replyTo?.messageId
         ? {
             messageId: msg.replyTo.messageId?.toString(),
             senderName: msg.replyTo.senderName,
@@ -149,7 +149,7 @@ export async function sendMessage(request: FastifyRequest, reply: FastifyReply) 
     caption: populated.caption,
     status: populated.status,
     reactions: populated.reactions,
-    replyTo: populated.replyTo
+    replyTo: populated.replyTo?.messageId
       ? {
           messageId: populated.replyTo.messageId?.toString(),
           senderName: populated.replyTo.senderName,

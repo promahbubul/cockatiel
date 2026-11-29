@@ -71,7 +71,7 @@ function mapServerMessage(m: any, currentUserId?: string): Message {
     audioDuration: m.audioDuration,
     mediaUrl: m.mediaUrl,
     mediaType: type,
-    replyTo: m.replyTo,
+    replyTo: m.replyTo?.messageId ? m.replyTo : undefined,
   };
 }
 

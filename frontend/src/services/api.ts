@@ -45,7 +45,9 @@ export async function getAuthToken(): Promise<string | null> {
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = await getAuthToken();
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    // Only declare JSON when there is a body: the server rejects an empty JSON body,
+    // which broke body-less POST/DELETE calls (delete message, unpin, mark read, ...)
+    ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     ...(options.headers as Record<string, string>),
   };
 

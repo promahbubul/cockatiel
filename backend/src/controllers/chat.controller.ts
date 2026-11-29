@@ -109,7 +109,7 @@ export async function getChatById(request: FastifyRequest<{ Params: { id: string
       })),
       lastMessage: chat.lastMessage,
       admins: (chat.admins || []).map((a: any) => a.toString()),
-      pinnedMessage: chat.pinnedMessage
+      pinnedMessage: chat.pinnedMessage?.messageId
         ? {
             messageId: chat.pinnedMessage.messageId?.toString(),
             text: chat.pinnedMessage.text,

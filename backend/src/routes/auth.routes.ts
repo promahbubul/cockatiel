@@ -10,10 +10,15 @@ import {
   getMe,
 } from '../controllers/auth.controller.js';
 import { authenticateToken } from '../middlewares/auth.js';
+import { env } from '../config/env.js';
 
-// Brute-force protection for credential and code endpoints (per IP)
-const strictLimit = { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } };
-const emailLimit = { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } };
+// Brute-force protection for credential and code endpoints (per IP).
+// DEV_MODE is more lenient so switching between test accounts locally doesn't lock you out.
+const limit = (max: number) => ({
+  config: { rateLimit: { max: env.devMode ? max * 10 : max, timeWindow: '15 minutes' } },
+});
+const strictLimit = limit(10);
+const emailLimit = limit(5);
 
 export async function authRoutes(fastify: FastifyInstance) {
   fastify.post('/register', emailLimit, register);
