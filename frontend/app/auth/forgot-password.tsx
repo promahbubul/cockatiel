@@ -102,7 +102,8 @@ export default function ForgotPasswordScreen() {
 
           <View style={styles.hintBox}>
             <Text style={styles.hintText}>
-              💡 Demo reset code: <Text style={styles.hintBold}>123456</Text> (works for any account)
+              We'll email you a 6-digit code to reset your password.
+              {__DEV__ ? ' (Dev mode: the code is also printed in the backend console.)' : ''}
             </Text>
           </View>
         </View>

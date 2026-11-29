@@ -40,8 +40,8 @@ export default function RegisterScreen() {
       setErrorMessage('Please enter a valid email address');
       return;
     }
-    if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters');
+    if (password.length < 8) {
+      setErrorMessage('Password must be at least 8 characters');
       return;
     }
     if (password !== confirmPassword) {
@@ -73,8 +73,8 @@ export default function RegisterScreen() {
   const canSubmit =
     displayName.trim().length >= 2 &&
     isValidEmail(email) &&
-    password.length >= 6 &&
-    confirmPassword.length >= 6 &&
+    password.length >= 8 &&
+    confirmPassword.length >= 8 &&
     !loading;
 
   return (
@@ -156,7 +156,7 @@ export default function RegisterScreen() {
                 <Lock size={20} color={COLORS.textSecondary} style={styles.inputIcon} />
                 <TextInput
                   style={styles.textInput}
-                  placeholder="At least 6 characters"
+                  placeholder="At least 8 characters"
                   placeholderTextColor={COLORS.textSecondary}
                   value={password}
                   onChangeText={(val) => {

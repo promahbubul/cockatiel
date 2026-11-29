@@ -17,13 +17,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as Clipboard from 'expo-clipboard';
 import { Audio } from 'expo-av';
 import {
   ChevronLeft,
   Phone,
   Video,
   Plus,
-  Smile,
   ArrowUp,
   Mic,
   Trash2,
@@ -39,7 +39,7 @@ import {
   Forward,
 } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
-import { MOCK_CONVERSATION_EMMA, CURRENT_USER } from '../../src/constants/mockData';
+import { CURRENT_USER } from '../../src/constants/mockData';
 import { Message } from '../../src/types';
 import { Avatar } from '../../src/components/Avatar';
 import { MessageBubble } from '../../src/components/MessageBubble';
@@ -49,6 +49,39 @@ import { chatCache } from '../../src/services/chatCache';
 import { useAuth } from '../../src/context/AuthContext';
 
 const REACTION_EMOJIS = ['👍', '❤️', '🔥', '😂', '😮', '😢'];
+
+/** Converts a message from the API / socket into the shape the UI renders. */
+function mapServerMessage(m: any, currentUserId?: string): Message {
+  const type = typeof m.mediaType === 'string' ? m.mediaType.toUpperCase() : undefined;
+  return {
+    id: m.id,
+    chatId: m.chatId,
+    senderId: m.senderId,
+    senderName: m.senderName || 'User',
+    senderAvatar: m.senderAvatar || '',
+    text: m.content || '',
+    timestamp: m.createdAt
+      ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : 'Just now',
+    isOutgoing: m.senderId === currentUserId,
+    isRead: m.status === 'READ',
+    reactions: m.reactions,
+    imageUrl: type === 'IMAGE' && m.mediaUrl ? m.mediaUrl : undefined,
+    audioUrl: type === 'AUDIO' && m.mediaUrl ? m.mediaUrl : undefined,
+    audioDuration: m.audioDuration,
+    mediaUrl: m.mediaUrl,
+    mediaType: type,
+    replyTo: m.replyTo,
+  };
+}
+
+/** Maps a UI message to the API media type for forwarding. */
+function forwardMediaType(msg: Message): 'IMAGE' | 'AUDIO' | 'DOCUMENT' | 'VIDEO' {
+  if (msg.imageUrl) return 'IMAGE';
+  if (msg.audioUrl) return 'AUDIO';
+  const t = (msg.mediaType || '').toUpperCase();
+  return t === 'VIDEO' || t === 'IMAGE' || t === 'AUDIO' ? (t as any) : 'DOCUMENT';
+}
 
 export default function ConversationScreen() {
   const router = useRouter();
@@ -69,6 +102,11 @@ export default function ConversationScreen() {
     isOnline: true,
   });
   const [recipientId, setRecipientId] = useState<string | null>(null);
+  // Read inside socket listeners, which are registered once per chat
+  const recipientIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    recipientIdRef.current = recipientId;
+  }, [recipientId]);
 
   const [inputText, setInputText] = useState('');
   const [isOtherTyping, setIsOtherTyping] = useState(false);
@@ -136,6 +174,7 @@ export default function ConversationScreen() {
             const other = chatRes.chat.participants?.find((p: any) => p.id !== user?.id);
             if (other) {
               setRecipientId(other.id);
+              recipientIdRef.current = other.id;
               setChatInfo({
                 title: chatRes.chat.title || other.displayName || 'Conversation',
                 avatarUrl: chatRes.chat.avatarUrl || other.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200',
@@ -152,24 +191,7 @@ export default function ConversationScreen() {
           }
 
           if (msgRes?.success && msgRes.messages) {
-            const mapped: Message[] = msgRes.messages.map((m: any) => ({
-              id: m.id,
-              chatId: m.chatId,
-              senderId: m.senderId,
-              senderName: m.senderName,
-              senderAvatar: m.senderAvatar,
-              text: m.content || '',
-              timestamp: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              isOutgoing: m.isMe,
-              isRead: m.status === 'READ',
-              reactions: m.reactions,
-              imageUrl: m.mediaType === 'IMAGE' || m.mediaType === 'image' || (!m.mediaType && m.mediaUrl) ? m.mediaUrl : undefined,
-              audioUrl: m.mediaType === 'AUDIO' ? m.mediaUrl : undefined,
-              mediaUrl: m.mediaUrl,
-              mediaType: m.mediaType,
-              replyTo: m.replyTo,
-            }));
-            setMessages(mapped);
+            setMessages(msgRes.messages.map((m: any) => mapServerMessage(m, user?.id)));
           }
         } else {
           // Mock or custom chat: resolve recipient ID from contacts
@@ -185,9 +207,8 @@ export default function ConversationScreen() {
             }
           } catch {}
         }
-      } catch {
-        // Fallback to mock conversation
-        if (messages.length === 0) setMessages(MOCK_CONVERSATION_EMMA);
+      } catch (err) {
+        console.warn('Failed to load conversation:', err);
       } finally {
         setIsLoadingMessages(false);
       }
@@ -198,28 +219,17 @@ export default function ConversationScreen() {
     // Listen for incoming messages
     const unsubscribeMessage = socketService.onNewMessage((newMsg: any) => {
       if (newMsg.chatId === chatId) {
-        const isAudio = newMsg.mediaType === 'AUDIO';
-        const formatted: Message = {
-          id: newMsg.id || `msg_${Date.now()}`,
-          chatId: newMsg.chatId,
-          senderId: newMsg.senderId,
-          senderName: newMsg.senderName || 'User',
-          senderAvatar: newMsg.senderAvatar,
-          text: newMsg.content || newMsg.text || '',
-          timestamp: 'Just now',
-          isOutgoing: newMsg.senderId === user?.id,
-          isRead: false,
-          imageUrl: (newMsg.mediaType === 'IMAGE' || newMsg.mediaType === 'image' || (!newMsg.mediaType && !isAudio && newMsg.mediaUrl)) ? newMsg.mediaUrl : undefined,
-          audioUrl: isAudio && newMsg.mediaUrl ? newMsg.mediaUrl : undefined,
-          mediaUrl: newMsg.mediaUrl,
-          mediaType: newMsg.mediaType,
-          replyTo: newMsg.replyTo,
-        };
+        const formatted = mapServerMessage(newMsg, user?.id);
 
         setMessages((prev) => {
           if (prev.some((m) => m.id === formatted.id)) return prev;
           return [...prev, formatted];
         });
+
+        // The chat is open, so an incoming message is read immediately
+        if (!formatted.isOutgoing && chatId.length === 24) {
+          api.messages.markRead(chatId).catch(() => {});
+        }
 
         setTimeout(() => {
           flatListRef.current?.scrollToEnd({ animated: true });
@@ -247,6 +257,8 @@ export default function ConversationScreen() {
 
     // Listen for user online / offline status updates
     const unsubUserStatus = socketService.onUserStatus((data) => {
+      // Only the chat partner's presence belongs in this header
+      if (data.userId !== recipientIdRef.current) return;
       setChatInfo((prev) => {
         return {
           ...prev,
@@ -269,8 +281,14 @@ export default function ConversationScreen() {
       }
     });
 
+    // Read receipts for my messages
+    const unsubMessageRead = socketService.onMessageRead((data) => {
+      if (data.chatId === chatId) {
+        setMessages((prev) => prev.map((m) => (m.isOutgoing && !m.isRead ? { ...m, isRead: true } : m)));
+      }
+    });
+
     // Pinned message listeners
-    const socket = socketService.getSocket();
     const handlePinned = (data: any) => {
       if (data.chatId === chatId) {
         setPinnedMessage(data);
@@ -281,10 +299,8 @@ export default function ConversationScreen() {
         setPinnedMessage(null);
       }
     };
-    if (socket) {
-      socket.on('chat:pinned', handlePinned);
-      socket.on('chat:unpinned', handleUnpinned);
-    }
+    const unsubPinned = socketService.on('chat:pinned', handlePinned);
+    const unsubUnpinned = socketService.on('chat:unpinned', handleUnpinned);
 
     return () => {
       socketService.leaveChat(chatId);
@@ -294,10 +310,9 @@ export default function ConversationScreen() {
       unsubUserStatus?.();
       unsubTypingStart?.();
       unsubTypingStop?.();
-      if (socket) {
-        socket.off('chat:pinned', handlePinned);
-        socket.off('chat:unpinned', handleUnpinned);
-      }
+      unsubMessageRead?.();
+      unsubPinned?.();
+      unsubUnpinned?.();
       clearInterval(recordingIntervalRef.current);
     };
   }, [chatId, user?.id]);
@@ -314,12 +329,27 @@ export default function ConversationScreen() {
     chatCache.saveDraft(chatId, text);
 
     if (user?.id) {
-      socketService.sendTypingStart(chatId, user.id, user.displayName);
+      socketService.sendTypingStart(chatId);
       clearTimeout(typingTimeoutRef.current);
       typingTimeoutRef.current = setTimeout(() => {
-        socketService.sendTypingStop(chatId, user.id);
+        socketService.sendTypingStop(chatId);
       }, 2000);
     }
+  };
+
+  /** Replaces an optimistic message with the saved one (or drops it if the socket already delivered it). */
+  const confirmSent = (tempId: string, serverMessage: any) => {
+    const saved = mapServerMessage(serverMessage, user?.id);
+    setMessages((prev) => {
+      if (prev.some((m) => m.id === saved.id)) {
+        return prev.filter((m) => m.id !== tempId);
+      }
+      return prev.map((m) => (m.id === tempId ? saved : m));
+    });
+  };
+
+  const markFailed = (tempId: string) => {
+    setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, timestamp: 'Not sent' } : m)));
   };
 
   const handleSend = async () => {
@@ -362,36 +392,21 @@ export default function ConversationScreen() {
     }, 100);
 
     // Stop typing indicator immediately on send
-    if (user?.id) {
-      socketService.sendTypingStop(chatId, user.id);
-    }
+    clearTimeout(typingTimeoutRef.current);
+    socketService.sendTypingStop(chatId);
 
     try {
-      if (chatId.length === 24) {
-        const res = await api.messages.send({
-          chatId,
-          content,
-          replyTo: activeReply,
-        });
-
-        if (res.success && res.message) {
-          socketService.emitMessage(chatId, res.message);
-        }
-      } else {
-        // Broadcast over socket for demo
-        socketService.emitMessage(chatId, {
-          id: tempId,
-          chatId,
-          senderId: currentUserId,
-          senderName: currentUserName,
-          senderAvatar: currentUserAvatar,
-          content,
-          replyTo: activeReply,
-          createdAt: new Date().toISOString(),
-        });
+      const res = await api.messages.send({
+        chatId,
+        content,
+        replyTo: activeReply,
+      });
+      if (res.success && res.message) {
+        confirmSent(tempId, res.message);
       }
-    } catch {
-      // Local optimistic message already added
+    } catch (err: any) {
+      markFailed(tempId);
+      Alert.alert('Message not sent', err.message || 'Please check your connection and try again.');
     }
   };
 
@@ -423,29 +438,19 @@ export default function ConversationScreen() {
       }, 100);
 
       // Upload to Cloudinary folder 'cockatiel/chats'
-      const uploadRes = await api.media.upload(pickedUri, 'cockatiel/chats');
-      if (uploadRes.success && uploadRes.url) {
-        if (chatId.length === 24) {
-          const sendRes = await api.messages.send({
-            chatId,
-            mediaUrl: uploadRes.url,
-            mediaType: 'image',
-          });
-          if (sendRes.success && sendRes.message) {
-            socketService.emitMessage(chatId, sendRes.message);
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === tempId ? { ...m, imageUrl: uploadRes.url, timestamp: 'Just now' } : m
-              )
-            );
-          }
-        } else {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === tempId ? { ...m, imageUrl: uploadRes.url, timestamp: 'Just now' } : m
-            )
-          );
+      try {
+        const uploadRes = await api.media.upload(pickedUri, 'cockatiel/chats');
+        const sendRes = await api.messages.send({
+          chatId,
+          mediaUrl: uploadRes.url,
+          mediaType: 'IMAGE',
+        });
+        if (sendRes.success && sendRes.message) {
+          confirmSent(tempId, sendRes.message);
         }
+      } catch (sendErr) {
+        markFailed(tempId);
+        throw sendErr;
       }
     } catch (err: any) {
       console.error('Pick and upload image error:', err);
@@ -533,30 +538,20 @@ export default function ConversationScreen() {
           flatListRef.current?.scrollToEnd({ animated: true });
         }, 100);
 
-        const uploadRes = await api.media.upload(file.uri, 'cockatiel/chats');
-        if (uploadRes.success && uploadRes.url) {
-          if (chatId.length === 24) {
-            const sendRes = await api.messages.send({
-              chatId,
-              content: docText,
-              mediaUrl: uploadRes.url,
-              mediaType: 'document',
-            });
-            if (sendRes.success && sendRes.message) {
-              socketService.emitMessage(chatId, sendRes.message);
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === tempId ? { ...m, timestamp: 'Just now' } : m
-                )
-              );
-            }
-          } else {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === tempId ? { ...m, timestamp: 'Just now' } : m
-              )
-            );
+        try {
+          const uploadRes = await api.media.upload(file.uri, 'cockatiel/chats');
+          const sendRes = await api.messages.send({
+            chatId,
+            content: docText,
+            mediaUrl: uploadRes.url,
+            mediaType: 'DOCUMENT',
+          });
+          if (sendRes.success && sendRes.message) {
+            confirmSent(tempId, sendRes.message);
           }
+        } catch (sendErr) {
+          markFailed(tempId);
+          throw sendErr;
         }
       }
     } catch (err: any) {
@@ -652,32 +647,19 @@ export default function ConversationScreen() {
       }, 100);
 
       // Upload to Cloudinary folder 'cockatiel/voice'
-      const uploadRes = await api.media.upload(uri, 'cockatiel/voice');
-      if (uploadRes.success && uploadRes.url) {
-        if (chatId.length === 24) {
-          const sendRes = await api.messages.send({
-            chatId,
-            mediaUrl: uploadRes.url,
-            mediaType: 'AUDIO',
-          });
-          if (sendRes.success && sendRes.message) {
-            socketService.emitMessage(chatId, {
-              ...sendRes.message,
-              mediaType: 'AUDIO',
-            });
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === tempId ? { ...m, audioUrl: uploadRes.url, timestamp: 'Just now' } : m
-              )
-            );
-          }
-        } else {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === tempId ? { ...m, audioUrl: uploadRes.url, timestamp: 'Just now' } : m
-            )
-          );
+      try {
+        const uploadRes = await api.media.upload(uri, 'cockatiel/voice');
+        const sendRes = await api.messages.send({
+          chatId,
+          mediaUrl: uploadRes.url,
+          mediaType: 'AUDIO',
+        });
+        if (sendRes.success && sendRes.message) {
+          confirmSent(tempId, { ...sendRes.message, audioDuration: recordedDuration });
         }
+      } catch (sendErr) {
+        markFailed(tempId);
+        throw sendErr;
       }
     } catch (err: any) {
       console.error('Error sending voice recording:', err);
@@ -804,23 +786,13 @@ export default function ConversationScreen() {
       if (messageToForward.text) {
         payload.content = messageToForward.text;
       }
-      if (messageToForward.imageUrl) {
-        payload.mediaUrl = messageToForward.imageUrl;
-        payload.mediaType = 'image';
-      } else if (messageToForward.audioUrl) {
-        payload.mediaUrl = messageToForward.audioUrl;
-        payload.mediaType = 'AUDIO';
-      } else if (messageToForward.mediaUrl) {
-        payload.mediaUrl = messageToForward.mediaUrl;
-        payload.mediaType = messageToForward.mediaType || 'file';
+      const forwardUrl = messageToForward.imageUrl || messageToForward.audioUrl || messageToForward.mediaUrl;
+      if (forwardUrl) {
+        payload.mediaUrl = forwardUrl;
+        payload.mediaType = forwardMediaType(messageToForward);
       }
 
-      if (targetChatId.length === 24) {
-        const res = await api.messages.send(payload);
-        if (res.success && res.message) {
-          socketService.emitMessage(targetChatId, res.message);
-        }
-      }
+      await api.messages.send(payload);
 
       setIsForwardModalVisible(false);
       setMessageToForward(null);
@@ -876,11 +848,6 @@ export default function ConversationScreen() {
     if (targetUserId) {
       socketService.initiateCall({
         toUserId: targetUserId,
-        caller: {
-          id: currentUserId,
-          displayName: currentUserName,
-          avatarUrl: currentUserAvatar,
-        },
         callType,
         roomName,
         chatId,
@@ -1188,9 +1155,6 @@ export default function ConversationScreen() {
                 onChangeText={handleInputChange}
                 multiline
               />
-              <TouchableOpacity style={styles.emojiButton} activeOpacity={0.7}>
-                <Smile size={22} color={COLORS.textSecondary} />
-              </TouchableOpacity>
             </View>
 
             {inputText.trim().length > 0 ? (
@@ -1315,9 +1279,10 @@ export default function ConversationScreen() {
                 {selectedMessage.text ? (
                   <TouchableOpacity
                     style={styles.actionMenuItem}
-                    onPress={() => {
+                    onPress={async () => {
+                      const text = selectedMessage.text || '';
                       setSelectedMessage(null);
-                      Alert.alert('Copied', 'Message text copied to clipboard');
+                      await Clipboard.setStringAsync(text);
                     }}
                     activeOpacity={0.7}
                   >

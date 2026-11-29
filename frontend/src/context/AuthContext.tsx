@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { api, setAuthToken, getAuthToken } from '../services/api';
+import { api, setAuthToken, getAuthToken, ApiError } from '../services/api';
 import { socketService } from '../services/socket';
+import { chatCache } from '../services/chatCache';
 import { registerForPushNotificationsAsync } from '../services/pushNotification';
-import { CURRENT_USER } from '../constants/mockData';
 
 export interface UserProfile {
   id: string;
@@ -25,7 +25,7 @@ interface AuthContextType {
   user: UserProfile | null;
   token: string | null;
   isLoading: boolean;
-  login: (email: string, password?: string) => Promise<{ success: boolean; error?: string }>;
+  login: (email: string, password: string) => Promise<{ success: boolean; error?: string; needsVerification?: boolean }>;
   register: (displayName: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   verifyEmail: (email: string, code: string) => Promise<{ success: boolean; error?: string }>;
   forgotPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
@@ -64,21 +64,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const res = await api.auth.getMe();
           if (res.success && res.user) {
             setUser(res.user);
-            socketService.connect(res.user.id);
+            socketService.connect(savedToken);
             registerForPushNotificationsAsync().catch(() => {});
             setIsLoading(false);
             return;
-          } else {
-            // Token expired or invalid
-            await setAuthToken(null);
-            setToken(null);
-            setUser(null);
           }
         } else {
           setUser(null);
         }
       } catch (err) {
         console.warn('[AuthContext] Auth init check failed:', err);
+        // Only discard the saved session if the server rejected it (not on a network error)
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+          await setAuthToken(null);
+          setToken(null);
+        }
         setUser(null);
       } finally {
         setIsLoading(false);
@@ -89,20 +89,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   // Login
-  const login = async (email: string, password: string = 'password123'): Promise<{ success: boolean; error?: string }> => {
+  const login = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string; needsVerification?: boolean }> => {
     try {
       const res = await api.auth.login({ email, password });
       if (res.success && res.token) {
         await setAuthToken(res.token);
         setToken(res.token);
         setUser(res.user);
-        socketService.connect(res.user.id);
+        socketService.connect(res.token);
         registerForPushNotificationsAsync().catch(() => {});
         return { success: true };
       }
       return { success: false, error: 'Login failed' };
     } catch (err: any) {
-      return { success: false, error: err.message || 'Invalid credentials' };
+      return {
+        success: false,
+        error: err.message || 'Invalid credentials',
+        needsVerification: err instanceof ApiError && Boolean(err.data?.needsVerification),
+      };
     }
   };
 
@@ -131,7 +138,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await setAuthToken(res.token);
         setToken(res.token);
         setUser(res.user);
-        socketService.connect(res.user.id);
+        socketService.connect(res.token);
         registerForPushNotificationsAsync().catch(() => {});
         return { success: true };
       }
@@ -172,6 +179,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    // Stop push notifications for this account on this device, then wipe local data
+    await api.users.savePushToken('').catch(() => {});
+    await chatCache.clearAll();
     await setAuthToken(null);
     setToken(null);
     setUser(null);

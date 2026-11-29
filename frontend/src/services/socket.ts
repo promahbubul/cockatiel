@@ -1,39 +1,35 @@
 import { io, Socket } from 'socket.io-client';
-import { Platform } from 'react-native';
-
-const getSocketUrl = () => {
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
-    const hostname = window.location.hostname || 'localhost';
-    return `http://${hostname}:5000`;
-  }
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:5000';
-  }
-  return 'http://localhost:5000';
-};
+import { getServerUrl } from './api';
 
 class SocketService {
   private socket: Socket | null = null;
-  private currentUserId: string | null = null;
+  private currentToken: string | null = null;
   private listeners: Map<string, Set<(data: any) => void>> = new Map();
 
-  connect(userId: string) {
-    if (this.socket && this.currentUserId === userId && this.socket.connected) {
+  /** Connects using the JWT; the server derives the user's identity from it. */
+  connect(token: string) {
+    if (this.socket && this.currentToken === token) {
       return;
     }
 
-    this.currentUserId = userId;
-    this.socket = io(getSocketUrl(), {
+    // Switching accounts (or re-connecting with a new token): drop the old connection first
+    this.disconnect();
+
+    this.currentToken = token;
+    this.socket = io(getServerUrl(), {
       transports: ['websocket', 'polling'],
       autoConnect: true,
       reconnection: true,
-      reconnectionAttempts: 5,
+      reconnectionDelayMax: 10000,
+      auth: { token },
     });
 
     this.socket.on('connect', () => {
-      console.log('[Socket] Connected with ID:', this.socket?.id, 'as user:', userId);
-      this.socket?.emit('user:join', { userId });
       this.bindAllListeners();
+    });
+
+    this.socket.on('connect_error', (err) => {
+      console.warn('[Socket] Connection error:', err.message);
     });
 
     this.socket.on('disconnect', (reason) => {
@@ -86,6 +82,7 @@ class SocketService {
       this.socket.disconnect();
       this.socket = null;
     }
+    this.currentToken = null;
   }
 
   getSocket(): Socket | null {
@@ -102,17 +99,12 @@ class SocketService {
   }
 
   // Typing
-  sendTypingStart(chatId: string, userId: string, userName: string) {
-    this.socket?.emit('typing:start', { chatId, userId, userName });
+  sendTypingStart(chatId: string) {
+    this.socket?.emit('typing:start', { chatId });
   }
 
-  sendTypingStop(chatId: string, userId: string) {
-    this.socket?.emit('typing:stop', { chatId, userId });
-  }
-
-  // Messages
-  emitMessage(chatId: string, message: any) {
-    this.socket?.emit('message:send', { chatId, message });
+  sendTypingStop(chatId: string) {
+    this.socket?.emit('typing:stop', { chatId });
   }
 
   // Event Listeners (Fully persistent across connections)
@@ -148,6 +140,10 @@ class SocketService {
     return this.registerListener('message:react', callback);
   }
 
+  onMessageRead(callback: (data: { chatId: string; readerId: string }) => void) {
+    return this.registerListener('message:read', callback);
+  }
+
   onMessageDeleted(callback: (data: { messageId: string; chatId: string }) => void) {
     return this.registerListener('message:deleted', callback);
   }
@@ -169,30 +165,20 @@ class SocketService {
     return this.registerListener('call:ended', callback);
   }
 
-  initiateCall(payload: {
-    toUserId: string;
-    caller: { id: string; displayName: string; avatarUrl: string };
-    callType: 'audio' | 'video';
-    roomName: string;
-    chatId?: string;
-    sdpOffer?: any;
-  }) {
-    console.log('[SocketService] Emitting call:initiate to:', payload.toUserId);
+  /** The server fills in the caller's identity from the authenticated socket. */
+  initiateCall(payload: { toUserId: string; callType: 'audio' | 'video'; roomName: string; chatId?: string }) {
     this.socket?.emit('call:initiate', payload);
   }
 
-  acceptCall(payload: { toUserId: string; roomName: string; sdpAnswer?: any }) {
-    console.log('[SocketService] Emitting call:accept to:', payload.toUserId);
+  acceptCall(payload: { toUserId: string; roomName: string }) {
     this.socket?.emit('call:accept', payload);
   }
 
-  rejectCall(payload: { toUserId: string; roomName: string; reason?: string }) {
-    console.log('[SocketService] Emitting call:reject to:', payload.toUserId);
+  rejectCall(payload: { toUserId: string; roomName: string; reason?: 'declined' | 'busy' }) {
     this.socket?.emit('call:reject', payload);
   }
 
   endCall(payload: { toUserId: string; roomName: string }) {
-    console.log('[SocketService] Emitting call:end to:', payload.toUserId);
     this.socket?.emit('call:end', payload);
   }
 

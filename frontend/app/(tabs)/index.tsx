@@ -19,7 +19,6 @@ import { useRouter } from 'expo-router';
 import { SquarePen, Plus, X, Trash2 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { COLORS } from '../../src/constants/theme';
-import { ACTIVE_STORIES, MOCK_CHATS } from '../../src/constants/mockData';
 import { SearchBar } from '../../src/components/SearchBar';
 import { Avatar } from '../../src/components/Avatar';
 import { ChatListItem } from '../../src/components/ChatListItem';
@@ -94,8 +93,9 @@ export default function ChatsScreen() {
         setChats(formatted);
         chatCache.saveChatList(formatted);
       }
-    } catch {
-      if (chats.length === 0) setChats(MOCK_CHATS);
+    } catch (err) {
+      // Keep showing the cached list (if any) when offline
+      console.warn('Failed to load chats:', err);
     } finally {
       setIsLoading(false);
     }
@@ -438,7 +438,7 @@ export default function ChatsScreen() {
 
           {/* Active online contacts fallback strip if no stories */}
           {userStoryGroups.length === 0 &&
-            (activeContacts.length > 0 ? activeContacts : ACTIVE_STORIES).map((contact: any) => {
+            activeContacts.map((contact: any) => {
               const isUserOnline = onlineUserIds.has(contact.id) || !!contact.isOnline;
               return (
                 <TouchableOpacity

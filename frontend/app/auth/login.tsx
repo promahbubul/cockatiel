@@ -46,6 +46,8 @@ export default function LoginScreen() {
 
     if (result.success) {
       router.replace('/(tabs)');
+    } else if (result.needsVerification) {
+      router.push({ pathname: '/auth/verify-email', params: { email: email.trim().toLowerCase() } });
     } else {
       setErrorMessage(result.error || 'Invalid email or password');
     }
@@ -194,7 +196,8 @@ export default function LoginScreen() {
               )}
             </TouchableOpacity>
 
-            {/* Quick Demo Accounts (Minimalist human-designed switcher) */}
+            {/* Seeded test accounts: development builds only */}
+            {__DEV__ && (
             <View style={styles.demoSection}>
               <Text style={styles.demoSectionTitle}>TEST ACCOUNTS</Text>
               <View style={styles.demoGrid}>
@@ -220,6 +223,7 @@ export default function LoginScreen() {
                 ))}
               </View>
             </View>
+            )}
           </View>
         </ScrollView>
 

@@ -1,17 +1,25 @@
 import { Platform } from 'react-native';
 import { storage } from './storage';
 
-// Dynamic Base API URL configuration (works on localhost, LAN IP, and mobile)
-export const getApiBaseUrl = () => {
+/**
+ * Backend server origin, e.g. http://192.168.0.105:5000
+ * Set EXPO_PUBLIC_SERVER_URL in frontend/.env to use the app on a real phone (use your computer's LAN IP).
+ * Without it, falls back to localhost (web / iOS simulator) or 10.0.2.2 (Android emulator).
+ */
+export const getServerUrl = () => {
+  const configured = process.env.EXPO_PUBLIC_SERVER_URL;
+  if (configured) return configured.replace(/\/+$/, '');
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
     const hostname = window.location.hostname || 'localhost';
-    return `http://${hostname}:5000/api`;
+    return `http://${hostname}:5000`;
   }
   if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:5000/api';
+    return 'http://10.0.2.2:5000';
   }
-  return 'http://localhost:5000/api';
+  return 'http://localhost:5000';
 };
+
+export const getApiBaseUrl = () => `${getServerUrl()}/api`;
 
 export const API_BASE_URL = getApiBaseUrl();
 
@@ -51,12 +59,23 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers,
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || 'Request failed');
+    throw new ApiError(data.error || `Request failed (${response.status})`, response.status, data);
   }
 
   return data;
+}
+
+export class ApiError extends Error {
+  status: number;
+  data: any;
+
+  constructor(message: string, status: number, data: any) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
 }
 
 export const api = {
@@ -64,7 +83,7 @@ export const api = {
   auth: {
     // 1. Register
     register: (payload: { displayName: string; email: string; password: string }) =>
-      request<{ success: boolean; message: string; demoCode?: string }>('/auth/register', {
+      request<{ success: boolean; message: string }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
@@ -85,7 +104,7 @@ export const api = {
 
     // 4. Forgot Password
     forgotPassword: (email: string) =>
-      request<{ success: boolean; message: string; demoCode?: string }>('/auth/forgot-password', {
+      request<{ success: boolean; message: string }>('/auth/forgot-password', {
         method: 'POST',
         body: JSON.stringify({ email }),
       }),
@@ -97,17 +116,10 @@ export const api = {
         body: JSON.stringify(payload),
       }),
 
-    // Legacy / Quick OTP
-    sendOtp: (email: string) =>
-      request<{ success: boolean; message: string; demoCode?: string }>('/auth/send-otp', {
+    resendVerification: (email: string) =>
+      request<{ success: boolean; message: string }>('/auth/resend-verification', {
         method: 'POST',
         body: JSON.stringify({ email }),
-      }),
-
-    verifyOtp: (email: string, code: string) =>
-      request<{ success: boolean; token: string; isNewUser: boolean; user: any }>('/auth/verify-otp', {
-        method: 'POST',
-        body: JSON.stringify({ email, code }),
       }),
 
     getMe: () => request<{ success: boolean; user: any }>('/auth/me'),
@@ -205,6 +217,9 @@ export const api = {
         body: JSON.stringify(payload),
       }),
 
+    markRead: (chatId: string) =>
+      request<{ success: boolean }>(`/messages/chat/${chatId}/read`, { method: 'POST' }),
+
     react: (messageId: string, emoji: string) =>
       request<{ success: boolean; reactions: any[] }>('/messages/react', {
         method: 'POST',
@@ -248,13 +263,13 @@ export const api = {
         headers['Authorization'] = `Bearer ${token}`;
       }
 
-      const response = await fetch(`${API_BASE_URL}/messages/upload?folder=${encodeURIComponent(folder)}`, {
+      const response = await fetch(`${getApiBaseUrl()}/messages/upload?folder=${encodeURIComponent(folder)}`, {
         method: 'POST',
         headers,
         body: formData,
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(data.error || 'Media upload failed');
       }
@@ -276,9 +291,10 @@ export const api = {
         expiresAt: number;
       }>(`/calls/agora-token?channelName=${encodeURIComponent(channelName)}${uid ? `&uid=${uid}` : ''}`),
     logCall: (payload: {
-      receiverId: string;
+      otherUserId: string;
+      isCaller: boolean;
       callType: 'audio' | 'video';
-      direction: 'incoming' | 'outgoing' | 'missed';
+      status: 'completed' | 'missed';
       duration?: string;
       roomName: string;
     }) =>

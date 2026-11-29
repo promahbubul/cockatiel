@@ -56,8 +56,8 @@ export default function ResetPasswordScreen() {
       setErrorMessage('Please enter the 6-digit reset code');
       return;
     }
-    if (newPassword.length < 6) {
-      setErrorMessage('New password must be at least 6 characters');
+    if (newPassword.length < 8) {
+      setErrorMessage('New password must be at least 8 characters');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -84,8 +84,8 @@ export default function ResetPasswordScreen() {
 
   const canSubmit =
     isCodeComplete &&
-    newPassword.length >= 6 &&
-    confirmPassword.length >= 6 &&
+    newPassword.length >= 8 &&
+    confirmPassword.length >= 8 &&
     !loading;
 
   if (isSuccess) {
@@ -162,7 +162,7 @@ export default function ResetPasswordScreen() {
                 <Lock size={20} color={COLORS.textSecondary} style={styles.inputIcon} />
                 <TextInput
                   style={styles.textInput}
-                  placeholder="At least 6 characters"
+                  placeholder="At least 8 characters"
                   placeholderTextColor={COLORS.textSecondary}
                   value={newPassword}
                   onChangeText={(val) => {
@@ -243,7 +243,8 @@ export default function ResetPasswordScreen() {
 
             <View style={styles.hintBox}>
               <Text style={styles.hintText}>
-                💡 Demo code: <Text style={styles.hintBold}>123456</Text>
+                Didn't get it? Check your spam folder, or request a new code.
+                {__DEV__ ? ' (Dev mode: the code is also printed in the backend console.)' : ''}
               </Text>
             </View>
           </View>

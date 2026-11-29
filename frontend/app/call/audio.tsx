@@ -49,7 +49,8 @@ export default function AudioCallScreen() {
       });
     }, 1000);
 
-    const unsubEnd = socketService.onCallEnded(async () => {
+    const unsubEnd = socketService.onCallEnded(async (payload) => {
+      if (payload?.roomName !== currentRoomName) return;
       if (!hasEndedRef.current) {
         hasEndedRef.current = true;
         await agoraService.leave();
@@ -84,9 +85,10 @@ export default function AudioCallScreen() {
 
       api.calls
         .logCall({
-          receiverId: targetUserId,
+          otherUserId: targetUserId,
+          isCaller: isCallerUser,
           callType: 'audio',
-          direction: isCallerUser ? 'outgoing' : 'incoming',
+          status: 'completed',
           duration,
           roomName: currentRoomName,
         })
@@ -96,13 +98,10 @@ export default function AudioCallScreen() {
     if (chatId) {
       const callLogText = `📞 Audio call • ${duration}`;
       try {
-        const msgRes = await api.messages.send({
+        await api.messages.send({
           chatId,
           content: callLogText,
         });
-        if (msgRes.success && msgRes.message) {
-          socketService.emitMessage(chatId, msgRes.message);
-        }
       } catch (e) {
         console.warn('Failed to log call end message:', e);
       }
@@ -152,7 +151,7 @@ export default function AudioCallScreen() {
 
           <TouchableOpacity
             style={styles.controlBtn}
-            onPress={() => safeExit()}
+            onPress={handleEndCall}
             activeOpacity={0.8}
           >
             <MessageSquare size={24} color="#FFFFFF" />

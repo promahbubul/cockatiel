@@ -19,7 +19,7 @@ import { api } from '../../src/services/api';
 export default function VerifyEmailScreen() {
   const router = useRouter();
   const { email } = useLocalSearchParams();
-  const userEmail = String(email || 'alex@cockatiel.app').trim();
+  const userEmail = String(email || '').trim();
   const { verifyEmail } = useAuth();
 
   const [code, setCode] = useState(['', '', '', '', '', '']);
@@ -60,7 +60,7 @@ export default function VerifyEmailScreen() {
     if (result.success) {
       router.replace('/(tabs)');
     } else {
-      setErrorMessage(result.error || 'Invalid verification code. Use demo code: 123456');
+      setErrorMessage(result.error || 'Invalid verification code');
     }
   };
 
@@ -69,11 +69,11 @@ export default function VerifyEmailScreen() {
     setResendSuccess(false);
     setErrorMessage('');
     try {
-      await api.auth.sendOtp(userEmail);
+      await api.auth.resendVerification(userEmail);
       setResendSuccess(true);
       setTimeout(() => setResendSuccess(false), 4000);
-    } catch {
-      setResendSuccess(true);
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Could not resend the code. Please try again.');
     } finally {
       setResending(false);
     }
@@ -148,7 +148,8 @@ export default function VerifyEmailScreen() {
 
           <View style={styles.hintBox}>
             <Text style={styles.hintText}>
-              💡 Demo code: <Text style={styles.hintBold}>123456</Text> (instantly verifies your email)
+              Didn't get it? Check your spam folder, or request a new code.
+              {__DEV__ ? ' (Dev mode: the code is also printed in the backend console.)' : ''}
             </Text>
           </View>
         </View>

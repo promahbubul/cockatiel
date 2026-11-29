@@ -112,11 +112,6 @@ export default function ChatInfoScreen() {
     if (targetUserId && user?.id) {
       socketService.initiateCall({
         toUserId: targetUserId,
-        caller: {
-          id: user.id,
-          displayName: user.displayName,
-          avatarUrl: user.avatarUrl,
-        },
         callType,
         roomName,
       });
@@ -327,14 +322,16 @@ export default function ChatInfoScreen() {
                   <Text style={styles.sectionTitle}>
                     MEMBERS ({chat.participants.length})
                   </Text>
-                  <TouchableOpacity
-                    style={styles.addMemberBtn}
-                    onPress={handleOpenAddMemberModal}
-                    activeOpacity={0.7}
-                  >
-                    <UserPlus size={16} color={COLORS.primary} />
-                    <Text style={styles.addMemberBtnText}>Add Member</Text>
-                  </TouchableOpacity>
+                  {isAdmin && (
+                    <TouchableOpacity
+                      style={styles.addMemberBtn}
+                      onPress={handleOpenAddMemberModal}
+                      activeOpacity={0.7}
+                    >
+                      <UserPlus size={16} color={COLORS.primary} />
+                      <Text style={styles.addMemberBtnText}>Add Member</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 <View style={styles.card}>
@@ -424,9 +421,9 @@ export default function ChatInfoScreen() {
               </View>
             </View>
 
-            {/* Destructive Actions */}
-            <View style={[styles.card, styles.dangerCard]}>
-              {chat?.isGroup ? (
+            {/* Destructive Actions (blocking direct contacts is not implemented on the server yet) */}
+            {chat?.isGroup && (
+              <View style={[styles.card, styles.dangerCard]}>
                 <TouchableOpacity
                   style={styles.dangerRow}
                   onPress={handleLeaveGroup}
@@ -435,17 +432,8 @@ export default function ChatInfoScreen() {
                   <LogOut size={20} color="#EF4444" style={styles.menuIcon} />
                   <Text style={styles.dangerText}>Leave Group</Text>
                 </TouchableOpacity>
-              ) : (
-                <TouchableOpacity
-                  style={styles.dangerRow}
-                  onPress={handleBlockUser}
-                  activeOpacity={0.7}
-                >
-                  <UserX size={20} color="#EF4444" style={styles.menuIcon} />
-                  <Text style={styles.dangerText}>Block {displayName}</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+              </View>
+            )}
           </>
         )}
       </ScrollView>

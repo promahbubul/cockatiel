@@ -12,7 +12,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { PhoneCall } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
-import { MOCK_CALLS } from '../../src/constants/mockData';
 import { CallListItem } from '../../src/components/CallListItem';
 import { api } from '../../src/services/api';
 import { socketService } from '../../src/services/socket';
@@ -45,9 +44,8 @@ export default function CallsScreen() {
         }));
         setCalls(mapped);
       }
-    } catch {
-      // Keep mock calls if backend is starting
-      if (calls.length === 0) setCalls(MOCK_CALLS);
+    } catch (err) {
+      console.warn('Failed to load call history:', err);
     } finally {
       setIsLoading(false);
     }
@@ -70,11 +68,6 @@ export default function CallsScreen() {
     if (targetUserId && user?.id) {
       socketService.initiateCall({
         toUserId: targetUserId,
-        caller: {
-          id: user.id,
-          displayName: user.displayName,
-          avatarUrl: user.avatarUrl,
-        },
         callType: callItem.callType,
         roomName,
       });

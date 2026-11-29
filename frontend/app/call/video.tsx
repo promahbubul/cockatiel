@@ -60,7 +60,8 @@ export default function VideoCallScreen() {
       });
     }, 1000);
 
-    const unsubEnd = socketService.onCallEnded(async () => {
+    const unsubEnd = socketService.onCallEnded(async (payload) => {
+      if (payload?.roomName !== currentRoomName) return;
       if (!hasEndedRef.current) {
         hasEndedRef.current = true;
         await agoraService.leave();
@@ -101,9 +102,10 @@ export default function VideoCallScreen() {
 
       api.calls
         .logCall({
-          receiverId: targetUserId,
+          otherUserId: targetUserId,
+          isCaller: isCallerUser,
           callType: 'video',
-          direction: isCallerUser ? 'outgoing' : 'incoming',
+          status: 'completed',
           duration,
           roomName: currentRoomName,
         })
@@ -113,13 +115,10 @@ export default function VideoCallScreen() {
     if (chatId) {
       const callLogText = `📹 Video call • ${duration}`;
       try {
-        const msgRes = await api.messages.send({
+        await api.messages.send({
           chatId,
           content: callLogText,
         });
-        if (msgRes.success && msgRes.message) {
-          socketService.emitMessage(chatId, msgRes.message);
-        }
       } catch (e) {
         console.warn('Failed to log call end message:', e);
       }

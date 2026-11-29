@@ -12,7 +12,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { UserPlus, Search } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
-import { MOCK_CONTACTS } from '../../src/constants/mockData';
 import { SearchBar } from '../../src/components/SearchBar';
 import { ContactListItem } from '../../src/components/ContactListItem';
 import { api } from '../../src/services/api';
@@ -21,7 +20,7 @@ import { ContactItem } from '../../src/types';
 export default function ContactsScreen() {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState('');
-  const [contacts, setContacts] = useState<ContactItem[]>(MOCK_CONTACTS);
+  const [contacts, setContacts] = useState<ContactItem[]>([]);
   const [searchResults, setSearchResults] = useState<ContactItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -30,7 +29,7 @@ export default function ContactsScreen() {
   const fetchContacts = async () => {
     try {
       const res = await api.users.getContacts();
-      if (res.success && res.contacts && res.contacts.length > 0) {
+      if (res.success && res.contacts) {
         const mapped: ContactItem[] = res.contacts.map((c: any) => ({
           id: c.id,
           name: c.displayName,
@@ -41,8 +40,8 @@ export default function ContactsScreen() {
         }));
         setContacts(mapped);
       }
-    } catch {
-      // Keep mock contacts if backend is starting
+    } catch (err) {
+      console.warn('Failed to load contacts:', err);
     }
   };
 

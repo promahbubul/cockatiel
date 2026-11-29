@@ -33,17 +33,27 @@ export default function RingingScreen() {
     if (chatId && !incoming) {
       const missedText = isVideo ? '📹 Missed video call' : '📞 Missed audio call';
       try {
-        const msgRes = await api.messages.send({
+        await api.messages.send({
           chatId,
           content: missedText,
         });
-        if (msgRes.success && msgRes.message) {
-          socketService.emitMessage(chatId, msgRes.message);
-        }
       } catch (e) {
         console.warn('Failed to log missed call message:', e);
       }
     }
+  };
+
+  const logMissedCall = () => {
+    if (!targetUserId) return;
+    api.calls
+      .logCall({
+        otherUserId: targetUserId,
+        isCaller: !incoming,
+        callType: isVideo ? 'video' : 'audio',
+        status: 'missed',
+        roomName,
+      })
+      .catch(() => {});
   };
 
   const [callStatus, setCallStatus] = useState<string>(
@@ -68,6 +78,9 @@ export default function RingingScreen() {
     if (!incoming) {
       noAnswerTimer = setTimeout(() => {
         setCallStatus('No Answer');
+        // Stop the other phone from ringing
+        if (targetUserId) socketService.endCall({ toUserId: targetUserId, roomName });
+        logMissedCall();
         sendMissedCallMessage();
         setTimeout(() => {
           safeExit();
@@ -76,7 +89,9 @@ export default function RingingScreen() {
     }
 
     // Listen if other party accepts
-    const unsubAccept = socketService.onCallAccepted(() => {
+    // Events for other calls (e.g. an older room) are ignored
+    const unsubAccept = socketService.onCallAccepted((payload) => {
+      if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
       setCallStatus('Connected! Starting call...');
       setTimeout(() => {
@@ -110,9 +125,11 @@ export default function RingingScreen() {
 
     // Listen if call rejected
     const unsubReject = socketService.onCallRejected((payload) => {
+      if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
       setCallStatus(`Call ${payload?.reason || 'declined'}`);
       if (!incoming) {
+        logMissedCall();
         sendMissedCallMessage();
       }
       setTimeout(() => {
@@ -121,7 +138,8 @@ export default function RingingScreen() {
     });
 
     // Listen if caller cancelled / ended before answer
-    const unsubEnd = socketService.onCallEnded(() => {
+    const unsubEnd = socketService.onCallEnded((payload) => {
+      if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
       setCallStatus('Call ended');
       setTimeout(() => {
@@ -173,19 +191,12 @@ export default function RingingScreen() {
     if (incoming) {
       if (targetUserId) {
         socketService.rejectCall({ toUserId: targetUserId, roomName, reason: 'declined' });
-        // Log missed call
-        api.calls
-          .logCall({
-            receiverId: targetUserId,
-            callType: isVideo ? 'video' : 'audio',
-            direction: 'missed',
-            roomName,
-          })
-          .catch(() => {});
+        logMissedCall();
       }
     } else {
       if (targetUserId) {
         socketService.endCall({ toUserId: targetUserId, roomName });
+        logMissedCall();
         sendMissedCallMessage();
       }
     }
@@ -211,7 +222,7 @@ export default function RingingScreen() {
 
       {/* Action Buttons */}
       <View style={styles.bottomSection}>
-        {!incoming && (
+        {__DEV__ && !incoming && (
           <View style={styles.simulateBox}>
             <TouchableOpacity
               style={styles.simulateBtn}
