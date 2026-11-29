@@ -5,9 +5,30 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "scheme": "cockatiel",
     "plugins": [
-      "expo-router"
+      "expo-router",
+      "expo-dev-client"
     ],
-    "scheme": "cockatiel"
+    "ios": {
+      "bundleIdentifier": "app.cockatiel.mobile",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Cockatiel uses the microphone for voice calls, video calls and voice notes.",
+        "NSCameraUsageDescription": "Cockatiel uses the camera for video calls and to take photos.",
+        "NSPhotoLibraryUsageDescription": "Cockatiel needs access to your photos to share images.",
+        "UIBackgroundModes": ["audio", "voip"]
+      }
+    },
+    "android": {
+      "package": "app.cockatiel.mobile",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.INTERNET"
+      ]
+    }
   }
 }

@@ -1,286 +1,203 @@
-import { Platform } from 'react-native';
+/**
+ * Web calling engine (agora-rtc-sdk-ng).
+ * Android / iOS use agoraService.native.ts instead (Metro resolves it automatically).
+ */
 import { AGORA_APP_ID } from '../config/agora';
 import { api } from './api';
+import {
+  CallCallbacks,
+  CallEngine,
+  LOCAL_VIDEO_VIEW_ID,
+  REMOTE_VIDEO_VIEW_ID,
+  sanitizeChannel,
+} from './callEngine.types';
 
 let AgoraRTC: any = null;
+try {
+  const pkg = require('agora-rtc-sdk-ng');
+  AgoraRTC = pkg.default || pkg;
+  AgoraRTC?.setLogLevel?.(2);
+  if (AgoraRTC) {
+    // Browsers block audio until the user interacts with the page
+    AgoraRTC.onAudioAutoplayFailed = () => {
+      if (typeof window !== 'undefined') {
+        const unlockAudio = () => AgoraRTC?.resumeAudio?.();
+        window.addEventListener('click', unlockAudio, { once: true });
+        window.addEventListener('touchstart', unlockAudio, { once: true });
+      }
+    };
+  }
+} catch (err) {
+  console.warn('[AgoraService] Could not load agora-rtc-sdk-ng:', err);
+}
 
-if (Platform.OS === 'web') {
-  try {
-    const pkg = require('agora-rtc-sdk-ng');
-    AgoraRTC = pkg.default || pkg;
-    AgoraRTC?.setLogLevel?.(2);
+function checkMediaSupport(): string | null {
+  if (typeof window === 'undefined') return null;
+  const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  if (!window.isSecureContext && !isLocal) {
+    return 'Browsers block camera & microphone on plain HTTP. Use http://localhost or HTTPS.';
+  }
+  if (!navigator?.mediaDevices?.getUserMedia) {
+    return 'Camera & microphone are not available in this browser.';
+  }
+  return null;
+}
 
-    if (AgoraRTC) {
-      AgoraRTC.onAudioAutoplayFailed = () => {
-        console.warn('[AgoraService] Audio autoplay blocked by browser policy! Unlocking on user interaction...');
-        if (typeof window !== 'undefined') {
-          const unlockAudio = () => {
-            AgoraRTC?.resumeAudio?.();
-            window.removeEventListener('click', unlockAudio);
-            window.removeEventListener('touchstart', unlockAudio);
-          };
-          window.addEventListener('click', unlockAudio, { once: true });
-          window.addEventListener('touchstart', unlockAudio, { once: true });
-        }
-      };
+function playInView(track: any, viewId: string) {
+  if (typeof document === 'undefined' || !track) return;
+  const tryPlay = () => {
+    const el = document.getElementById(viewId);
+    if (el) {
+      track.play(el);
+      return true;
     }
-  } catch (err) {
-    console.warn('[AgoraService] Could not import agora-rtc-sdk-ng:', err);
+    return false;
+  };
+  // The React view may mount slightly after the track is ready
+  if (!tryPlay()) {
+    setTimeout(tryPlay, 250);
+    setTimeout(tryPlay, 750);
   }
 }
 
-export class AgoraService {
+class WebAgoraService implements CallEngine {
+  readonly canSwitchCamera = false;
+  readonly canToggleSpeaker = false;
+
   private client: any = null;
   private localAudioTrack: any = null;
   private localVideoTrack: any = null;
-  private remoteAudioTrack: any = null;
-  private remoteVideoTrack: any = null;
-  private isJoined: boolean = false;
+  /** Bumped by leave(); a join that finishes after the call screen closed must not start the call. */
+  private session = 0;
 
-  private sanitizeChannel(channel: string): string {
-    const clean = (channel || 'cockatiel_call').replace(/[^a-zA-Z0-9_\-]/g, '_');
-    return clean.slice(0, 64);
-  }
-
-  checkMediaSupport(): { supported: boolean; reason?: string } {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      if (!window.isSecureContext && !isLocal) {
-        return {
-          supported: false,
-          reason: 'Browser blocks camera & microphone on HTTP IP addresses. Please test on http://localhost:8081 or enable HTTPS.',
-        };
-      }
-      if (!navigator?.mediaDevices?.getUserMedia) {
-        return {
-          supported: false,
-          reason: 'Camera & microphone permissions not available in this browser context.',
-        };
-      }
-    }
-    return { supported: true };
-  }
-
-  private playVideoInContainer(track: any, containerId: string) {
-    if (typeof document === 'undefined' || !track) return;
-    const el = document.getElementById(containerId);
-    if (el) {
-      track.play(el);
-    } else {
-      setTimeout(() => {
-        const retryEl = document.getElementById(containerId);
-        if (retryEl) track.play(retryEl);
-      }, 250);
-      setTimeout(() => {
-        const retryEl = document.getElementById(containerId);
-        if (retryEl) track.play(retryEl);
-      }, 750);
-    }
-  }
-
-  async initAudioCall(
-    channelName: string,
-    onRemoteUserJoined?: () => void,
-    onError?: (msg: string) => void
-  ): Promise<boolean> {
+  private async join(channelName: string, isVideo: boolean, callbacks: CallCallbacks): Promise<boolean> {
     if (!AgoraRTC) {
-      console.log('[AgoraService] AgoraRTC not available');
+      callbacks.onError?.('Calling is not available in this browser.');
       return false;
     }
 
-    const support = this.checkMediaSupport();
-    if (!support.supported) {
-      console.warn('[AgoraService]', support.reason);
-      onError?.(support.reason!);
+    const supportError = checkMediaSupport();
+    if (supportError) {
+      callbacks.onError?.(supportError);
     }
 
     try {
-      if (this.isJoined) {
-        await this.leave();
-      }
+      await this.leave();
+      const mySession = this.session;
 
       this.client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
-      const channel = this.sanitizeChannel(channelName);
-      const numericUid = Math.floor(Math.random() * 900000) + 100000;
+      const client = this.client;
+      const channel = sanitizeChannel(channelName);
+      const uid = Math.floor(Math.random() * 900000) + 100000;
 
-      this.client.on('user-published', async (user: any, mediaType: string) => {
+      client.on('user-published', async (user: any, mediaType: string) => {
         try {
-          await this.client.subscribe(user, mediaType);
+          await client.subscribe(user, mediaType);
           if (mediaType === 'audio') {
-            this.remoteAudioTrack = user.audioTrack;
             user.audioTrack?.play();
-            onRemoteUserJoined?.();
-          }
-        } catch (subErr) {
-          console.warn('[AgoraService] Audio subscribe error:', subErr);
-        }
-      });
-
-      this.client.on('user-unpublished', (user: any, mediaType: string) => {
-        if (mediaType === 'audio') {
-          user.audioTrack?.stop();
-        }
-      });
-
-      // Obtain RTC token from backend
-      let token: string | null = null;
-      try {
-        const tokenRes = await api.calls.getAgoraToken(channel, numericUid);
-        if (tokenRes?.success && tokenRes?.token) {
-          token = tokenRes.token;
-        }
-      } catch (tokErr) {
-        console.warn('[AgoraService] Token fetch failed:', tokErr);
-      }
-
-      await this.client.join(AGORA_APP_ID, channel, token, numericUid);
-      this.isJoined = true;
-
-      // Create and publish local mic track
-      try {
-        this.localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack({
-          AEC: true,
-          ANS: true,
-          AGC: true,
-        });
-        await this.client.publish([this.localAudioTrack]);
-        console.log('[AgoraService] Audio call joined and published on channel:', channel);
-      } catch (trackErr: any) {
-        console.error('[AgoraService] Failed to create mic track:', trackErr);
-        onError?.(trackErr.message || 'Microphone access denied');
-      }
-
-      return true;
-    } catch (err: any) {
-      console.error('[AgoraService] initAudioCall error:', err);
-      onError?.(err.message || 'Call connection failed');
-      return false;
-    }
-  }
-
-  async initVideoCall(
-    channelName: string,
-    localContainerId: string,
-    remoteContainerId: string,
-    onRemoteUserJoined?: () => void,
-    onError?: (msg: string) => void
-  ): Promise<boolean> {
-    if (!AgoraRTC) {
-      console.log('[AgoraService] AgoraRTC not available');
-      return false;
-    }
-
-    const support = this.checkMediaSupport();
-    if (!support.supported) {
-      console.warn('[AgoraService]', support.reason);
-      onError?.(support.reason!);
-    }
-
-    try {
-      if (this.isJoined) {
-        await this.leave();
-      }
-
-      this.client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
-      const channel = this.sanitizeChannel(channelName);
-      const numericUid = Math.floor(Math.random() * 900000) + 100000;
-
-      this.client.on('user-published', async (user: any, mediaType: string) => {
-        try {
-          await this.client.subscribe(user, mediaType);
-          if (mediaType === 'audio') {
-            this.remoteAudioTrack = user.audioTrack;
-            user.audioTrack?.play();
+            if (!isVideo) callbacks.onRemoteUser?.(user.uid);
           }
           if (mediaType === 'video') {
-            this.remoteVideoTrack = user.videoTrack;
-            this.playVideoInContainer(user.videoTrack, remoteContainerId);
-            onRemoteUserJoined?.();
+            playInView(user.videoTrack, REMOTE_VIDEO_VIEW_ID);
+            callbacks.onRemoteUser?.(user.uid);
           }
         } catch (subErr) {
-          console.warn('[AgoraService] Video subscribe error:', subErr);
+          console.warn('[AgoraService] Subscribe error:', subErr);
         }
       });
 
-      this.client.on('user-unpublished', (user: any, mediaType: string) => {
+      client.on('user-unpublished', (user: any, mediaType: string) => {
         if (mediaType === 'audio') user.audioTrack?.stop();
         if (mediaType === 'video') user.videoTrack?.stop();
       });
 
-      // Obtain RTC token from backend
-      let token: string | null = null;
+      client.on('user-left', () => callbacks.onRemoteUser?.(null));
+
+      const tokenRes = await api.calls.getAgoraToken(channel, uid);
+      if (mySession !== this.session) return false; // call screen closed while connecting
+      await client.join(tokenRes.appId || AGORA_APP_ID, channel, tokenRes.token, uid);
+      if (mySession !== this.session) {
+        await client.leave().catch(() => {});
+        return false;
+      }
+
       try {
-        const tokenRes = await api.calls.getAgoraToken(channel, numericUid);
-        if (tokenRes?.success && tokenRes?.token) {
-          token = tokenRes.token;
+        if (isVideo) {
+          const [audioTrack, videoTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
+            { AEC: true, ANS: true, AGC: true },
+            { encoderConfig: '720p_1' }
+          );
+          if (mySession !== this.session) {
+            audioTrack.close();
+            videoTrack.close();
+            return false;
+          }
+          this.localAudioTrack = audioTrack;
+          this.localVideoTrack = videoTrack;
+          playInView(videoTrack, LOCAL_VIDEO_VIEW_ID);
+          await client.publish([audioTrack, videoTrack]);
+        } else {
+          const audioTrack = await AgoraRTC.createMicrophoneAudioTrack({ AEC: true, ANS: true, AGC: true });
+          if (mySession !== this.session) {
+            audioTrack.close();
+            return false;
+          }
+          this.localAudioTrack = audioTrack;
+          await client.publish([audioTrack]);
         }
-      } catch (tokErr) {
-        console.warn('[AgoraService] Token fetch failed:', tokErr);
-      }
-
-      await this.client.join(AGORA_APP_ID, channel, token, numericUid);
-      this.isJoined = true;
-
-      try {
-        const [audioTrack, videoTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
-          { AEC: true, ANS: true, AGC: true },
-          { encoderConfig: '720p_1' }
-        );
-
-        this.localAudioTrack = audioTrack;
-        this.localVideoTrack = videoTrack;
-
-        this.playVideoInContainer(this.localVideoTrack, localContainerId);
-
-        await this.client.publish([this.localAudioTrack, this.localVideoTrack]);
-        console.log('[AgoraService] Video call joined and published on channel:', channel);
       } catch (trackErr: any) {
-        console.error('[AgoraService] Failed to create camera/mic tracks:', trackErr);
-        onError?.(trackErr.message || 'Camera or Microphone access denied');
+        console.error('[AgoraService] Failed to access media devices:', trackErr);
+        callbacks.onError?.(trackErr.message || 'Camera or microphone access denied');
       }
-
       return true;
     } catch (err: any) {
-      console.error('[AgoraService] initVideoCall error:', err);
-      onError?.(err.message || 'Video call connection failed');
+      console.error('[AgoraService] Join error:', err);
+      callbacks.onError?.(err.message || 'Call connection failed');
       return false;
     }
   }
 
+  initAudioCall(channelName: string, callbacks: CallCallbacks = {}) {
+    return this.join(channelName, false, callbacks);
+  }
+
+  initVideoCall(channelName: string, callbacks: CallCallbacks = {}) {
+    return this.join(channelName, true, callbacks);
+  }
+
   setMuted(muted: boolean) {
-    if (this.localAudioTrack) {
-      this.localAudioTrack.setEnabled(!muted);
-    }
+    this.localAudioTrack?.setEnabled(!muted);
   }
 
   setVideoDisabled(disabled: boolean) {
-    if (this.localVideoTrack) {
-      this.localVideoTrack.setEnabled(!disabled);
-    }
+    this.localVideoTrack?.setEnabled(!disabled);
+  }
+
+  setSpeakerphone() {
+    // Browsers choose the audio output device themselves
+  }
+
+  switchCamera() {
+    // Not supported on web
   }
 
   async leave() {
+    this.session++;
     try {
-      if (this.localAudioTrack) {
-        this.localAudioTrack.stop();
-        this.localAudioTrack.close();
-        this.localAudioTrack = null;
+      for (const track of [this.localAudioTrack, this.localVideoTrack]) {
+        track?.stop();
+        track?.close();
       }
-      if (this.localVideoTrack) {
-        this.localVideoTrack.stop();
-        this.localVideoTrack.close();
-        this.localVideoTrack = null;
-      }
+      this.localAudioTrack = null;
+      this.localVideoTrack = null;
       if (this.client) {
         await this.client.leave();
         this.client = null;
       }
-      this.isJoined = false;
-      console.log('[AgoraService] Left call successfully');
     } catch (err) {
-      console.error('[AgoraService] leave error:', err);
+      console.error('[AgoraService] Leave error:', err);
     }
   }
 }
 
-export const agoraService = new AgoraService();
+export const agoraService: CallEngine = new WebAgoraService();

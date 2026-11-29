@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Mic, MicOff, Video, VideoOff, SwitchCamera, PhoneOff } from 'lucide-react-native';
-import { CURRENT_USER } from '../../src/constants/mockData';
 import { socketService } from '../../src/services/socket';
 import { api } from '../../src/services/api';
 import { agoraService } from '../../src/services/agoraService';
+import { CallVideoView } from '../../src/components/CallVideoView';
 
 export default function VideoCallScreen() {
   const router = useRouter();
@@ -21,7 +21,9 @@ export default function VideoCallScreen() {
   const [seconds, setSeconds] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
-  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [remoteUid, setRemoteUid] = useState<number | null>(null);
+  const hasRemoteVideo = remoteUid !== null;
+  const [isConnected, setIsConnected] = useState(false);
   const [callWarning, setCallWarning] = useState<string | null>(null);
   const secondsRef = useRef(0);
   const hasEndedRef = useRef(false);
@@ -42,23 +44,24 @@ export default function VideoCallScreen() {
 
   // Initialize Agora Video Call
   useEffect(() => {
-    // Delay slightly to ensure DOM elements with nativeIDs are mounted
+    let timer: ReturnType<typeof setInterval> | null = null;
+    // Small delay so the video views are mounted before tracks are attached (web)
     const initTimer = setTimeout(() => {
-      agoraService.initVideoCall(
-        currentRoomName,
-        'agora-local-video',
-        'agora-remote-video',
-        () => setHasRemoteVideo(true),
-        (err) => setCallWarning(err)
-      );
-    }, 150);
-
-    const timer = setInterval(() => {
-      setSeconds((prev) => {
-        secondsRef.current = prev + 1;
-        return prev + 1;
+      agoraService.initVideoCall(currentRoomName, {
+        onRemoteUser: (uid) => {
+          setRemoteUid(uid);
+          if (uid === null || timer) return;
+          setIsConnected(true);
+          timer = setInterval(() => {
+            setSeconds((prev) => {
+              secondsRef.current = prev + 1;
+              return prev + 1;
+            });
+          }, 1000);
+        },
+        onError: (err) => setCallWarning(err),
       });
-    }, 1000);
+    }, 150);
 
     const unsubEnd = socketService.onCallEnded(async (payload) => {
       if (payload?.roomName !== currentRoomName) return;
@@ -71,7 +74,7 @@ export default function VideoCallScreen() {
 
     return () => {
       clearTimeout(initTimer);
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       unsubEnd?.();
       agoraService.leave();
     };
@@ -130,22 +133,18 @@ export default function VideoCallScreen() {
   return (
     <View style={styles.container}>
       {/* Remote Video Stream Container */}
-      <View
-        nativeID="agora-remote-video"
-        id="agora-remote-video"
-        style={styles.remoteVideo}
-      >
+      <CallVideoView kind="remote" uid={remoteUid} style={styles.remoteVideo}>
         {!hasRemoteVideo && (
           <Image source={{ uri: remoteVideoUrl }} style={styles.fallbackRemoteImage} />
         )}
-      </View>
+      </CallVideoView>
 
       {/* Floating Header */}
       <SafeAreaView style={styles.topOverlay} edges={['top']}>
         <View style={{ flex: 1, marginRight: 16 }}>
           <View style={styles.callerInfoBadge}>
             <Text style={styles.callerName}>{callerName}</Text>
-            <Text style={styles.durationText}>{formatTime(seconds)}</Text>
+            <Text style={styles.durationText}>{isConnected ? formatTime(seconds) : 'Connecting...'}</Text>
           </View>
           {Boolean(callWarning) && (
             <View style={styles.warningBox}>
@@ -155,21 +154,13 @@ export default function VideoCallScreen() {
         </View>
 
         {/* Floating Self Video Picture-in-Picture */}
-        <View
-          nativeID="agora-local-video"
-          id="agora-local-video"
-          style={styles.selfVideoContainer}
-        >
-          {isVideoOff ? (
+        <CallVideoView kind="local" style={styles.selfVideoContainer}>
+          {isVideoOff && (
             <View style={styles.videoOffOverlay}>
               <VideoOff size={22} color="#FFFFFF" />
             </View>
-          ) : (
-            Platform.OS !== 'web' && (
-              <Image source={{ uri: CURRENT_USER.avatar }} style={styles.selfVideo} />
-            )
           )}
-        </View>
+        </CallVideoView>
       </SafeAreaView>
 
       {/* Floating Bottom Action Toolbar */}
@@ -190,6 +181,16 @@ export default function VideoCallScreen() {
           >
             {isVideoOff ? <VideoOff size={22} color="#EF4444" /> : <Video size={22} color="#FFFFFF" />}
           </TouchableOpacity>
+
+          {agoraService.canSwitchCamera && (
+            <TouchableOpacity
+              style={styles.toolBtn}
+              onPress={() => agoraService.switchCamera()}
+              activeOpacity={0.8}
+            >
+              <SwitchCamera size={22} color="#FFFFFF" />
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={styles.endCallBtn}

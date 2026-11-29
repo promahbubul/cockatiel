@@ -21,7 +21,7 @@ cockatiel/
   - Expo Router v58 (Typed file-based navigation)
   - TypeScript 5 (Strict Mode)
   - Lucide React Native Icons
-  - Agora Web SDK (`agora-rtc-sdk-ng`) for audio/video calls (currently web only; native mobile calling is not implemented yet)
+  - Agora for audio/video calls: `react-native-agora` on Android/iOS (development build), `agora-rtc-sdk-ng` on web
 - **Backend:**
   - Node.js LTS (ES Modules)
   - **Fastify** (2-3x faster than Express with async-first architecture)
@@ -63,3 +63,14 @@ To use the app on a real phone, create `frontend/.env` with your computer's LAN 
 EXPO_PUBLIC_SERVER_URL=http://192.168.0.105:5000
 ```
 Without it, the app uses `localhost` (web / iOS simulator) or `10.0.2.2` (Android emulator).
+
+### Voice & video calls on a phone (development build)
+Calls on Android/iOS use the native Agora SDK (`react-native-agora`), which **does not run in Expo Go**.
+Build and install the Cockatiel development build once (needs Android Studio / Xcode):
+```bash
+cd frontend
+npm run android     # = npx expo run:android (builds, installs and starts the app)
+npm run ios         # = npx expo run:ios (macOS only)
+```
+After that, `npm start` serves JavaScript changes to the installed app — no rebuild needed unless native dependencies change.
+Expo Go still works for everything except calls (`npm run start:go`); web calls use the Agora Web SDK.

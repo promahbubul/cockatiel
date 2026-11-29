@@ -20,6 +20,7 @@ export default function AudioCallScreen() {
   const [seconds, setSeconds] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeaker, setIsSpeaker] = useState(false);
+  const [isConnected, setIsConnected] = useState(false);
   const [callWarning, setCallWarning] = useState<string | null>(null);
   const secondsRef = useRef(0);
   const hasEndedRef = useRef(false);
@@ -40,14 +41,20 @@ export default function AudioCallScreen() {
 
   // Join Agora Audio Channel on mount
   useEffect(() => {
-    agoraService.initAudioCall(currentRoomName, undefined, (err) => setCallWarning(err));
-
-    const timer = setInterval(() => {
-      setSeconds((prev) => {
-        secondsRef.current = prev + 1;
-        return prev + 1;
-      });
-    }, 1000);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    agoraService.initAudioCall(currentRoomName, {
+      onRemoteUser: (uid) => {
+        if (uid === null || timer) return;
+        setIsConnected(true);
+        timer = setInterval(() => {
+          setSeconds((prev) => {
+            secondsRef.current = prev + 1;
+            return prev + 1;
+          });
+        }, 1000);
+      },
+      onError: (err) => setCallWarning(err),
+    });
 
     const unsubEnd = socketService.onCallEnded(async (payload) => {
       if (payload?.roomName !== currentRoomName) return;
@@ -59,7 +66,7 @@ export default function AudioCallScreen() {
     });
 
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       unsubEnd?.();
       agoraService.leave();
     };
@@ -115,7 +122,7 @@ export default function AudioCallScreen() {
       {/* Top Header */}
       <View style={styles.topSection}>
         <Text style={styles.callerName}>{callerName}</Text>
-        <Text style={styles.durationText}>{formatTime(seconds)}</Text>
+        <Text style={styles.durationText}>{isConnected ? formatTime(seconds) : 'Connecting...'}</Text>
         {Boolean(callWarning) && (
           <View style={styles.warningBox}>
             <Text style={styles.warningText}>⚠️ {callWarning}</Text>
@@ -140,14 +147,20 @@ export default function AudioCallScreen() {
             <Text style={styles.controlLabel}>{isMuted ? 'Unmute' : 'Mute'}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.controlBtn, isSpeaker && styles.controlBtnActive]}
-            onPress={() => setIsSpeaker(!isSpeaker)}
-            activeOpacity={0.8}
-          >
-            {isSpeaker ? <Volume2 size={24} color="#22C55E" /> : <VolumeX size={24} color="#FFFFFF" />}
-            <Text style={styles.controlLabel}>{isSpeaker ? 'Speaker On' : 'Speaker'}</Text>
-          </TouchableOpacity>
+          {agoraService.canToggleSpeaker && (
+            <TouchableOpacity
+              style={[styles.controlBtn, isSpeaker && styles.controlBtnActive]}
+              onPress={() => {
+                const next = !isSpeaker;
+                setIsSpeaker(next);
+                agoraService.setSpeakerphone(next);
+              }}
+              activeOpacity={0.8}
+            >
+              {isSpeaker ? <Volume2 size={24} color="#22C55E" /> : <VolumeX size={24} color="#FFFFFF" />}
+              <Text style={styles.controlLabel}>{isSpeaker ? 'Speaker On' : 'Speaker'}</Text>
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={styles.controlBtn}
