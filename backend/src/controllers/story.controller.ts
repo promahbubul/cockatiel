@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { Story } from '../models/Story.js';
 import { User } from '../models/User.js';
 import { getIO } from '../sockets/index.js';
+import { getChatPartnerIds } from '../services/presence.service.js';
 
 export async function createStory(
   request: FastifyRequest<{
@@ -17,8 +18,11 @@ export async function createStory(
   const currentUserId = (request as any).user.userId;
   const { mediaUrl, mediaType = 'image', caption = '' } = request.body || {};
 
-  if (!mediaUrl) {
-    return reply.status(400).send({ error: 'mediaUrl is required' });
+  if (!mediaUrl || typeof mediaUrl !== 'string' || !mediaUrl.startsWith('https://')) {
+    return reply.status(400).send({ error: 'A valid https mediaUrl is required' });
+  }
+  if (mediaType !== 'image' && mediaType !== 'video') {
+    return reply.status(400).send({ error: 'mediaType must be image or video' });
   }
 
   const user = await User.findById(currentUserId).select('displayName avatarUrl');
@@ -54,7 +58,9 @@ export async function createStory(
 
   const io = getIO();
   if (io) {
-    io.emit('story:created', storyData);
+    // Stories are visible to the people you chat with
+    const partners = await getChatPartnerIds(currentUserId);
+    [currentUserId, ...partners].forEach((uid) => io.to(`user:${uid}`).emit('story:created', storyData));
   }
 
   return reply.status(201).send({
@@ -68,8 +74,12 @@ export async function getActiveStories(request: FastifyRequest, reply: FastifyRe
   const now = new Date();
 
   // Find non-expired stories
+  const partners = await getChatPartnerIds(currentUserId);
+  const visibleUserIds = [currentUserId, ...partners].map((id) => new Types.ObjectId(id));
+
   const stories = await Story.find({
     expiresAt: { $gt: now },
+    userId: { $in: visibleUserIds },
   })
     .sort({ createdAt: -1 })
     .populate('userId', 'displayName email avatarUrl isOnline')
@@ -138,7 +148,8 @@ export async function viewStory(
   const { id } = request.params;
 
   const story = await Story.findById(id);
-  if (!story) {
+  const partners = await getChatPartnerIds(currentUserId);
+  if (!story || (story.userId.toString() !== currentUserId && !partners.has(story.userId.toString()))) {
     return reply.status(404).send({ error: 'Story not found' });
   }
 
@@ -174,7 +185,10 @@ export async function deleteStory(
 
   const io = getIO();
   if (io) {
-    io.emit('story:deleted', { storyId: id, userId: currentUserId });
+    const partners = await getChatPartnerIds(currentUserId);
+    [currentUserId, ...partners].forEach((uid) =>
+      io.to(`user:${uid}`).emit('story:deleted', { storyId: id, userId: currentUserId })
+    );
   }
 
   return reply.send({

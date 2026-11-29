@@ -3,6 +3,8 @@ import { Types } from 'mongoose';
 import { CallLog } from '../models/CallLog.js';
 import { LogCallSchema } from '../schemas/index.js';
 import agoraPkg from 'agora-access-token';
+import { Chat } from '../models/Chat.js';
+import { env } from '../config/env.js';
 
 const { RtcTokenBuilder, RtcRole } = agoraPkg as any;
 
@@ -13,12 +15,11 @@ export async function getAgoraToken(
   const { channelName: rawChannel, uid: queryUid } = request.query;
   const channelName = (rawChannel || 'cockatiel_call').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 64);
 
-  const appId = process.env.AGORA_APP_ID || '154e18901b364740bf303eb13727f22d';
-  const appCertificate = process.env.AGORA_APP_CERTIFICATE || '6adaa7a957364fb8a9f189bf64ceece8';
+  const { appId, appCertificate } = env.agora;
 
   const uid = queryUid ? parseInt(queryUid, 10) || 0 : 0;
   const role = RtcRole.PUBLISHER;
-  const expirationTimeInSeconds = 3600 * 24; // 24 hours
+  const expirationTimeInSeconds = 3600 * 2; // 2 hours
   const currentTimestamp = Math.floor(Date.now() / 1000);
   const privilegeExpiredTs = currentTimestamp + expirationTimeInSeconds;
 
@@ -60,7 +61,7 @@ export async function getCalls(request: FastifyRequest, reply: FastifyReply) {
 
   return reply.send({
     success: true,
-    calls: logs.map((log: any) => {
+    calls: logs.filter((log: any) => log.callerId && log.receiverId).map((log: any) => {
       const isCaller = log.callerId._id.toString() === currentUserId;
       const otherUser = isCaller ? log.receiverId : log.callerId;
 
@@ -89,16 +90,35 @@ export async function logCall(request: FastifyRequest, reply: FastifyReply) {
     return reply.status(400).send({ error: result.error.errors[0].message });
   }
 
-  const { receiverId, callType, direction, duration, roomName } = result.data;
+  const { otherUserId, isCaller, callType, status, duration, roomName } = result.data;
 
-  const call = await CallLog.create({
-    callerId: new Types.ObjectId(currentUserId),
-    receiverId: new Types.ObjectId(receiverId),
-    callType,
-    direction,
-    duration: duration || null,
-    roomName,
+  if (!Types.ObjectId.isValid(otherUserId)) {
+    return reply.status(400).send({ error: 'Invalid ID format' });
+  }
+  const sharesChat = await Chat.exists({
+    participants: { $all: [new Types.ObjectId(currentUserId), new Types.ObjectId(otherUserId)] },
   });
+  if (!sharesChat) {
+    return reply.status(403).send({ error: 'You can only log calls with your contacts' });
+  }
+
+  // The caller/receiver roles come from who actually started the call, not from who is logging it.
+  const callerId = new Types.ObjectId(isCaller ? currentUserId : otherUserId);
+  const receiverId = new Types.ObjectId(isCaller ? otherUserId : currentUserId);
+
+  // One log entry per call room, even if both sides report it
+  const call = await CallLog.findOneAndUpdate(
+    { roomName, callerId, receiverId },
+    {
+      $set: {
+        callType,
+        direction: status === 'missed' ? 'missed' : 'incoming',
+        ...(duration ? { duration } : {}),
+      },
+      $setOnInsert: { callerId, receiverId, roomName },
+    },
+    { upsert: true, new: true }
+  );
 
   return reply.send({
     success: true,

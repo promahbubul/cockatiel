@@ -1,13 +1,19 @@
 import { v2 as cloudinary } from 'cloudinary';
-import dotenv from 'dotenv';
-
-dotenv.config();
+import { env } from './env.js';
 
 cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME || 'dbzpn0w31',
-  api_key: process.env.CLOUDINARY_API_KEY || '988577689868946',
-  api_secret: process.env.CLOUDINARY_API_SECRET || 'ZvCeZrpbW3HrJzpH7-fjVFORm8w',
+  cloud_name: env.cloudinary.cloudName,
+  api_key: env.cloudinary.apiKey,
+  api_secret: env.cloudinary.apiSecret,
 });
+
+export const ALLOWED_UPLOAD_FOLDERS = [
+  'cockatiel/chats',
+  'cockatiel/voice',
+  'cockatiel/stories',
+  'cockatiel/avatars',
+  'cockatiel/groups',
+] as const;
 
 export async function uploadToCloudinary(
   buffer: Buffer,

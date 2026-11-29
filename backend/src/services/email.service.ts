@@ -3,6 +3,9 @@
  * Handles transactional emails with branded HTML templates and safe dev fallbacks.
  */
 
+import nodemailer, { Transporter } from 'nodemailer';
+import { env } from '../config/env.js';
+
 interface EmailOptions {
   to: string;
   subject: string;
@@ -11,34 +14,51 @@ interface EmailOptions {
 }
 
 export class EmailService {
-  private smtpConfigured: boolean;
+  private transporter: Transporter | null = null;
 
   constructor() {
-    this.smtpConfigured = Boolean(
-      process.env.SMTP_HOST &&
-      process.env.SMTP_USER &&
-      process.env.SMTP_PASS
-    );
+    const { host, port, user, pass } = env.smtp;
+    if (host && user && pass) {
+      this.transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        auth: { user, pass },
+      });
+    } else if (!env.devMode) {
+      console.warn('⚠️  [EmailService] SMTP is not configured and DEV_MODE is off: verification emails cannot be delivered.');
+    }
   }
 
   /**
-   * Core send method - attempts SMTP if configured, otherwise falls back to clean console logging
+   * Sends via SMTP when configured. Without SMTP, the email is printed to the console only in DEV_MODE.
    */
   async sendMail(options: EmailOptions): Promise<{ success: boolean; simulated?: boolean }> {
-    const { to, subject, text } = options;
+    const { to, subject, text, html } = options;
 
-    if (!this.smtpConfigured) {
-      console.log(`\n================== 🦜 COCKATIEL EMAIL SERVICE ==================`);
-      console.log(`To: ${to}`);
-      console.log(`Subject: ${subject}`);
-      console.log(`Body:\n${text}`);
-      console.log(`=================================================================\n`);
-      return { success: true, simulated: true };
+    if (!this.transporter) {
+      if (env.devMode) {
+        console.log(`
+================== 🦜 COCKATIEL EMAIL (DEV_MODE) ==================`);
+        console.log(`To: ${to}`);
+        console.log(`Subject: ${subject}`);
+        console.log(`Body:
+${text}`);
+        console.log(`=================================================================
+`);
+        return { success: true, simulated: true };
+      }
+      return { success: false };
     }
 
     try {
-      // In production with SMTP configured:
-      console.log(`📨 [EmailService] Dispatching email to ${to}: ${subject}`);
+      await this.transporter.sendMail({
+        from: env.smtp.from || env.smtp.user,
+        to,
+        subject,
+        text,
+        html,
+      });
       return { success: true };
     } catch (err) {
       console.error(`❌ [EmailService] Failed to send email to ${to}:`, err);
@@ -54,7 +74,7 @@ export class EmailService {
     code: string,
     displayName: string = 'User'
   ): Promise<{ success: boolean }> {
-    const subject = `🦜 Welcome to Cockatiel - Your Verification Code is ${code}`;
+    const subject = 'Welcome to Cockatiel - verify your email';
     const text = `Hi ${displayName},\n\nWelcome to Cockatiel! Your email verification code is: ${code}\n\nThis code will expire in 15 minutes. If you did not create a Cockatiel account, please ignore this email.\n\nHappy chirping!\nThe Cockatiel Team`;
 
     const html = `
@@ -64,7 +84,7 @@ export class EmailService {
           <p style="color: #64748B; font-size: 14px; margin-top: 4px;">Real-Time Messaging & Calling</p>
         </div>
         <div style="background-color: #FFFFFF; border-radius: 12px; padding: 28px 20px; border: 1px solid #E2E8F0; text-align: center;">
-          <h2 style="color: #0F172A; font-size: 20px; margin-top: 0;">Welcome, ${displayName}!</h2>
+          <h2 style="color: #0F172A; font-size: 20px; margin-top: 0;">Welcome, ${escapeHtml(displayName)}!</h2>
           <p style="color: #475569; font-size: 15px; line-height: 1.5;">Please use the 6-digit verification code below to verify your email address and activate your Cockatiel account.</p>
           <div style="display: inline-block; background-color: #FFF2EB; border: 2px dashed #F97316; border-radius: 12px; padding: 14px 28px; margin: 20px 0;">
             <span style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #EA580C; font-family: monospace;">${code}</span>
@@ -88,7 +108,7 @@ export class EmailService {
     code: string,
     displayName: string = 'User'
   ): Promise<{ success: boolean }> {
-    const subject = `🔑 Cockatiel Password Reset Code: ${code}`;
+    const subject = 'Cockatiel password reset code';
     const text = `Hi ${displayName},\n\nWe received a request to reset your Cockatiel password.\n\nYour 6-digit reset code is: ${code}\n\nThis code will expire in 15 minutes. If you did not request a password reset, please ignore this email and your password will remain unchanged.\n\nThe Cockatiel Team`;
 
     const html = `
@@ -116,3 +136,7 @@ export class EmailService {
 }
 
 export const emailService = new EmailService();
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}

@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { User } from '../models/User.js';
+import { applyPresencePrivacy } from '../services/presence.service.js';
 
 export async function getContacts(request: FastifyRequest, reply: FastifyReply) {
   const currentUserId = (request as any).user?.userId;
@@ -8,9 +9,8 @@ export async function getContacts(request: FastifyRequest, reply: FastifyReply) 
     .sort({ displayName: 1 })
     .lean();
 
-  return reply.send({
-    success: true,
-    contacts: users.map((u: any) => ({
+  const contacts = await applyPresencePrivacy(
+    users.map((u: any) => ({
       id: u._id.toString(),
       displayName: u.displayName,
       email: u.email,
@@ -19,7 +19,10 @@ export async function getContacts(request: FastifyRequest, reply: FastifyReply) 
       isOnline: u.isOnline,
       lastSeen: u.lastSeen,
     })),
-  });
+    currentUserId
+  );
+
+  return reply.send({ success: true, contacts });
 }
 
 export async function searchUsers(request: FastifyRequest, reply: FastifyReply) {
@@ -30,7 +33,9 @@ export async function searchUsers(request: FastifyRequest, reply: FastifyReply) 
     return reply.send({ success: true, users: [] });
   }
 
-  const regex = new RegExp(query.trim(), 'i');
+  // Escape user input so it is matched literally (prevents ReDoS / regex injection)
+  const escaped = query.trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(escaped, 'i');
   const users = await User.find({
     _id: { $ne: currentUserId },
     $or: [{ displayName: regex }, { email: regex }],
@@ -39,9 +44,8 @@ export async function searchUsers(request: FastifyRequest, reply: FastifyReply) 
     .limit(20)
     .lean();
 
-  return reply.send({
-    success: true,
-    users: users.map((u: any) => ({
+  const results = await applyPresencePrivacy(
+    users.map((u: any) => ({
       id: u._id.toString(),
       displayName: u.displayName,
       email: u.email,
@@ -50,7 +54,10 @@ export async function searchUsers(request: FastifyRequest, reply: FastifyReply) 
       isOnline: u.isOnline,
       lastSeen: u.lastSeen,
     })),
-  });
+    currentUserId
+  );
+
+  return reply.send({ success: true, users: results });
 }
 
 export async function getUserById(request: FastifyRequest, reply: FastifyReply) {
@@ -61,18 +68,22 @@ export async function getUserById(request: FastifyRequest, reply: FastifyReply) 
     return reply.status(404).send({ error: 'User not found' });
   }
 
-  return reply.send({
-    success: true,
-    user: {
-      id: (user as any)._id.toString(),
+  const [visibleUser] = await applyPresencePrivacy(
+    [
+      {
+        id: (user as any)._id.toString(),
       displayName: (user as any).displayName,
       email: (user as any).email,
       avatarUrl: (user as any).avatarUrl,
       about: (user as any).about,
       isOnline: (user as any).isOnline,
-      lastSeen: (user as any).lastSeen,
-    },
-  });
+        lastSeen: (user as any).lastSeen,
+      },
+    ],
+    (request as any).user.userId
+  );
+
+  return reply.send({ success: true, user: visibleUser });
 }
 
 export async function updatePushToken(request: FastifyRequest, reply: FastifyReply) {
@@ -83,6 +94,13 @@ export async function updatePushToken(request: FastifyRequest, reply: FastifyRep
     return reply.status(401).send({ error: 'Unauthorized' });
   }
 
+  if (pushToken !== null && pushToken !== undefined && typeof pushToken !== 'string') {
+    return reply.status(400).send({ error: 'Invalid push token' });
+  }
+  if (pushToken) {
+    // A device token belongs to one account at a time (e.g. after switching accounts on the same phone)
+    await User.updateMany({ pushToken, _id: { $ne: currentUserId } }, { pushToken: null });
+  }
   await User.findByIdAndUpdate(currentUserId, { pushToken: pushToken || null });
   console.log(`📱 [User] Updated push token for user ${currentUserId}`);
 

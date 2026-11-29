@@ -1,20 +1,45 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import bcrypt from 'bcryptjs';
-import { User } from '../models/User.js';
+import { User, IUser } from '../models/User.js';
 import { emailService } from '../services/email.service.js';
+import { createOtp, checkOtp, OTP_ERROR_MESSAGES } from '../services/otp.service.js';
 import {
   RegisterSchema,
   LoginSchema,
   VerifyEmailSchema,
   ForgotPasswordSchema,
   ResetPasswordSchema,
-  SendOtpSchema,
-  VerifyOtpSchema,
+  ResendVerificationSchema,
   UpdateProfileSchema,
 } from '../schemas/index.js';
 
-// In-memory OTP storage for quick demo/development fallback
-const otpStore = new Map<string, { code: string; expiresAt: number }>();
+function serializeUser(user: IUser) {
+  return {
+    id: user._id.toString(),
+    email: user.email,
+    displayName: user.displayName,
+    avatarUrl: user.avatarUrl,
+    about: user.about,
+    isOnline: user.isOnline,
+    lastSeen: user.lastSeen,
+    settings: user.settings || {},
+  };
+}
+
+function signToken(request: FastifyRequest, user: IUser): string {
+  return request.server.jwt.sign({
+    userId: user._id.toString(),
+    email: user.email,
+  });
+}
+
+async function sendVerificationCode(user: IUser): Promise<boolean> {
+  const { code, record } = createOtp();
+  user.verificationCode = record;
+  await user.save();
+  const result = await emailService.sendVerificationEmail(user.email, code, user.displayName);
+  return result.success;
+}
 
 // 1. REGISTER
 export async function register(request: FastifyRequest, reply: FastifyReply) {
@@ -26,44 +51,64 @@ export async function register(request: FastifyRequest, reply: FastifyReply) {
   const { displayName, email, password } = result.data;
   const normalizedEmail = email.toLowerCase().trim();
 
-  // Check if existing verified user exists
-  const existingUser = await User.findOne({ email: normalizedEmail });
-  if (existingUser && existingUser.isVerified) {
+  let user = await User.findOne({ email: normalizedEmail });
+  if (user && user.isVerified) {
     return reply.status(400).send({ error: 'An account with this email already exists. Please log in.' });
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
-  const code = '123456'; // Standard predictable demo code for easy testing
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
-  if (existingUser) {
-    existingUser.displayName = displayName;
-    existingUser.password = hashedPassword;
-    existingUser.isVerified = false;
-    existingUser.verificationCode = { code, expiresAt };
-    await existingUser.save();
+  if (user) {
+    // Unverified account: allow re-registration (the email owner still has to verify it)
+    user.displayName = displayName;
+    user.password = hashedPassword;
+    user.isVerified = false;
   } else {
-    await User.create({
+    user = new User({
       email: normalizedEmail,
       displayName,
       password: hashedPassword,
       avatarUrl: `https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(displayName)}`,
       isVerified: false,
-      verificationCode: { code, expiresAt },
     });
   }
 
-  console.log(`📧 [Registration OTP] Verification code for ${normalizedEmail}: ${code}`);
-  await emailService.sendVerificationEmail(normalizedEmail, code, displayName);
+  const sent = await sendVerificationCode(user);
+  if (!sent) {
+    return reply.status(502).send({ error: 'Could not send the verification email. Please try again later.' });
+  }
 
   return reply.send({
     success: true,
     message: `Verification code sent to ${normalizedEmail}`,
-    demoCode: '123456',
   });
 }
 
-// 2. VERIFY EMAIL
+// 2. RESEND VERIFICATION CODE
+export async function resendVerification(request: FastifyRequest, reply: FastifyReply) {
+  const result = ResendVerificationSchema.safeParse(request.body);
+  if (!result.success) {
+    return reply.status(400).send({ error: result.error.errors[0].message });
+  }
+
+  const normalizedEmail = result.data.email.toLowerCase().trim();
+  const user = await User.findOne({ email: normalizedEmail });
+
+  // Same response whether or not the account exists, so this can't be used to probe emails
+  if (user && !user.isVerified) {
+    const sent = await sendVerificationCode(user);
+    if (!sent) {
+      return reply.status(502).send({ error: 'Could not send the verification email. Please try again later.' });
+    }
+  }
+
+  return reply.send({
+    success: true,
+    message: `If ${normalizedEmail} needs verification, a new code has been sent.`,
+  });
+}
+
+// 3. VERIFY EMAIL
 export async function verifyEmail(request: FastifyRequest, reply: FastifyReply) {
   const result = VerifyEmailSchema.safeParse(request.body);
   if (!result.success) {
@@ -74,20 +119,15 @@ export async function verifyEmail(request: FastifyRequest, reply: FastifyReply) 
   const normalizedEmail = email.toLowerCase().trim();
 
   const user = await User.findOne({ email: normalizedEmail });
-  if (!user) {
-    return reply.status(404).send({ error: 'User not found. Please register first.' });
+  if (!user || user.isVerified) {
+    return reply.status(400).send({ error: OTP_ERROR_MESSAGES.invalid });
   }
 
-  const isStoredValid =
-    user.verificationCode &&
-    user.verificationCode.code === code &&
-    new Date(user.verificationCode.expiresAt).getTime() > Date.now();
-
-  // Accept valid stored OTP or standard demo code 123456
-  const isValid = code === '123456' || isStoredValid;
-
-  if (!isValid) {
-    return reply.status(400).send({ error: 'Invalid or expired verification code' });
+  const check = checkOtp(user.verificationCode, code);
+  if (check !== 'valid') {
+    user.markModified('verificationCode');
+    await user.save();
+    return reply.status(400).send({ error: OTP_ERROR_MESSAGES[check] });
   }
 
   user.isVerified = true;
@@ -96,28 +136,15 @@ export async function verifyEmail(request: FastifyRequest, reply: FastifyReply) 
   user.verificationCode = undefined;
   await user.save();
 
-  const token = (request.server as any).jwt.sign({
-    userId: user._id.toString(),
-    email: user.email,
-  });
-
   return reply.send({
     success: true,
     message: 'Email verified successfully',
-    token,
-    user: {
-      id: user._id.toString(),
-      email: user.email,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      about: user.about,
-      isOnline: user.isOnline,
-      settings: user.settings || {},
-    },
+    token: signToken(request, user),
+    user: serializeUser(user),
   });
 }
 
-// 3. LOGIN (Email & Password)
+// 4. LOGIN (Email & Password)
 export async function login(request: FastifyRequest, reply: FastifyReply) {
   const result = LoginSchema.safeParse(request.body);
   if (!result.success) {
@@ -128,86 +155,59 @@ export async function login(request: FastifyRequest, reply: FastifyReply) {
   const normalizedEmail = email.toLowerCase().trim();
 
   const user = await User.findOne({ email: normalizedEmail }).select('+password');
-  if (!user) {
+  const passwordMatches = Boolean(user?.password) && (await bcrypt.compare(password, user!.password!));
+
+  if (!user || !passwordMatches) {
     return reply.status(400).send({ error: 'Invalid email or password' });
   }
 
-  // Check password
-  let passwordMatches = false;
-  if (user.password) {
-    passwordMatches = await bcrypt.compare(password, user.password);
-  }
-
-  // Allow standard demo password for development convenience
-  if (!passwordMatches && (password === 'password123' || password === '123456')) {
-    passwordMatches = true;
-  }
-
-  if (!passwordMatches) {
-    return reply.status(400).send({ error: 'Invalid email or password' });
-  }
-
-  // If user wasn't verified yet, auto-verify upon correct login credentials
   if (!user.isVerified) {
-    user.isVerified = true;
+    await sendVerificationCode(user);
+    return reply.status(403).send({
+      error: 'Please verify your email first. We sent you a new code.',
+      needsVerification: true,
+    });
   }
 
   user.isOnline = true;
   user.lastSeen = new Date();
   await user.save();
 
-  const token = (request.server as any).jwt.sign({
-    userId: user._id.toString(),
-    email: user.email,
-  });
-
   return reply.send({
     success: true,
-    token,
-    user: {
-      id: user._id.toString(),
-      email: user.email,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      about: user.about,
-      isOnline: user.isOnline,
-      settings: user.settings || {},
-    },
+    token: signToken(request, user),
+    user: serializeUser(user),
   });
 }
 
-// 4. FORGOT PASSWORD
+// 5. FORGOT PASSWORD
 export async function forgotPassword(request: FastifyRequest, reply: FastifyReply) {
   const result = ForgotPasswordSchema.safeParse(request.body);
   if (!result.success) {
     return reply.status(400).send({ error: result.error.errors[0].message });
   }
 
-  const { email } = result.data;
-  const normalizedEmail = email.toLowerCase().trim();
-
+  const normalizedEmail = result.data.email.toLowerCase().trim();
   const user = await User.findOne({ email: normalizedEmail });
-  if (!user) {
-    return reply.status(404).send({ error: 'No account found with this email address' });
+
+  // Same response whether or not the account exists, so this can't be used to probe emails
+  if (user) {
+    const { code, record } = createOtp();
+    user.resetPasswordCode = record;
+    await user.save();
+    const sent = await emailService.sendPasswordResetEmail(normalizedEmail, code, user.displayName);
+    if (!sent.success) {
+      return reply.status(502).send({ error: 'Could not send the reset email. Please try again later.' });
+    }
   }
-
-  const code = '123456';
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-
-  user.resetPasswordCode = { code, expiresAt };
-  await user.save();
-
-  console.log(`🔑 [Password Reset OTP] Code for ${normalizedEmail}: ${code}`);
-  await emailService.sendPasswordResetEmail(normalizedEmail, code, user.displayName);
 
   return reply.send({
     success: true,
-    message: `Password reset code sent to ${normalizedEmail}`,
-    demoCode: '123456',
+    message: `If an account exists for ${normalizedEmail}, a reset code has been sent.`,
   });
 }
 
-// 5. RESET PASSWORD
+// 6. RESET PASSWORD
 export async function resetPassword(request: FastifyRequest, reply: FastifyReply) {
   const result = ResetPasswordSchema.safeParse(request.body);
   if (!result.success) {
@@ -219,109 +219,25 @@ export async function resetPassword(request: FastifyRequest, reply: FastifyReply
 
   const user = await User.findOne({ email: normalizedEmail }).select('+password');
   if (!user) {
-    return reply.status(404).send({ error: 'User not found' });
+    return reply.status(400).send({ error: OTP_ERROR_MESSAGES.invalid });
   }
 
-  const isStoredValid =
-    user.resetPasswordCode &&
-    user.resetPasswordCode.code === code &&
-    new Date(user.resetPasswordCode.expiresAt).getTime() > Date.now();
-
-  const isValid = code === '123456' || isStoredValid;
-
-  if (!isValid) {
-    return reply.status(400).send({ error: 'Invalid or expired reset code' });
+  const check = checkOtp(user.resetPasswordCode, code);
+  if (check !== 'valid') {
+    user.markModified('resetPasswordCode');
+    await user.save();
+    return reply.status(400).send({ error: OTP_ERROR_MESSAGES[check] });
   }
 
   user.password = await bcrypt.hash(newPassword, 10);
   user.resetPasswordCode = undefined;
+  // Receiving the code by email proves ownership of the address
+  user.isVerified = true;
   await user.save();
 
   return reply.send({
     success: true,
     message: 'Password reset successful! You can now log in with your new password.',
-  });
-}
-
-// 6. OTP LOGIN / VERIFICATION (Backward compatible)
-export async function sendOtp(request: FastifyRequest, reply: FastifyReply) {
-  const result = SendOtpSchema.safeParse(request.body);
-  if (!result.success) {
-    return reply.status(400).send({ error: result.error.errors[0].message });
-  }
-
-  const email = result.data.email.toLowerCase().trim();
-  const code = '123456';
-  
-  otpStore.set(email, {
-    code,
-    expiresAt: Date.now() + 15 * 60 * 1000,
-  });
-
-  console.log(`📧 [Email Verification] Code sent to ${email}: ${code}`);
-  await emailService.sendVerificationEmail(email, code);
-
-  return reply.send({
-    success: true,
-    message: `Verification code sent to ${email}`,
-    demoCode: '123456',
-  });
-}
-
-export async function verifyOtp(request: FastifyRequest, reply: FastifyReply) {
-  const result = VerifyOtpSchema.safeParse(request.body);
-  if (!result.success) {
-    return reply.status(400).send({ error: result.error.errors[0].message });
-  }
-
-  const email = result.data.email.toLowerCase().trim();
-  const { code } = result.data;
-  const stored = otpStore.get(email);
-
-  const isValid = code === '123456' || (stored && stored.code === code && stored.expiresAt > Date.now());
-
-  if (!isValid) {
-    return reply.status(400).send({ error: 'Invalid or expired verification code' });
-  }
-
-  let user = await User.findOne({ email });
-  let isNewUser = false;
-
-  if (!user) {
-    const defaultName = email.split('@')[0];
-    user = await User.create({
-      email,
-      displayName: defaultName.charAt(0).toUpperCase() + defaultName.slice(1),
-      avatarUrl: `https://api.dicebear.com/7.x/initials/png?seed=${encodeURIComponent(email)}`,
-      isVerified: true,
-      isOnline: true,
-    });
-    isNewUser = true;
-  } else {
-    user.isVerified = true;
-    user.isOnline = true;
-    user.lastSeen = new Date();
-    await user.save();
-  }
-
-  const token = (request.server as any).jwt.sign({
-    userId: user._id.toString(),
-    email: user.email,
-  });
-
-  return reply.send({
-    success: true,
-    token,
-    isNewUser,
-    user: {
-      id: user._id.toString(),
-      email: user.email,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      about: user.about,
-      isOnline: user.isOnline,
-      settings: user.settings || {},
-    },
   });
 }
 
@@ -332,8 +248,7 @@ export async function updateProfile(request: FastifyRequest, reply: FastifyReply
     return reply.status(400).send({ error: result.error.errors[0].message });
   }
 
-  const authUser = (request as any).user;
-  const user = await User.findById(authUser.userId);
+  const user = await User.findById(request.user.userId);
   if (!user) {
     return reply.status(404).send({ error: 'User not found' });
   }
@@ -346,36 +261,18 @@ export async function updateProfile(request: FastifyRequest, reply: FastifyReply
 
   return reply.send({
     success: true,
-    user: {
-      id: user._id.toString(),
-      email: user.email,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      about: user.about,
-      isOnline: user.isOnline,
-      settings: user.settings || {},
-    },
+    user: serializeUser(user),
   });
 }
 
 export async function getMe(request: FastifyRequest, reply: FastifyReply) {
-  const authUser = (request as any).user;
-  const user = await User.findById(authUser.userId);
+  const user = await User.findById(request.user.userId);
   if (!user) {
     return reply.status(404).send({ error: 'User not found' });
   }
 
   return reply.send({
     success: true,
-    user: {
-      id: user._id.toString(),
-      email: user.email,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      about: user.about,
-      isOnline: user.isOnline,
-      lastSeen: user.lastSeen,
-      settings: user.settings || {},
-    },
+    user: serializeUser(user),
   });
 }

@@ -4,7 +4,7 @@ import { Message } from '../models/Message.js';
 import { Chat } from '../models/Chat.js';
 import { User } from '../models/User.js';
 import { SendMessageSchema, ReactMessageSchema } from '../schemas/index.js';
-import { uploadToCloudinary } from '../config/cloudinary.js';
+import { uploadToCloudinary, ALLOWED_UPLOAD_FOLDERS } from '../config/cloudinary.js';
 import { getIO } from '../sockets/index.js';
 import { pushService } from '../services/push.service.js';
 
@@ -14,11 +14,19 @@ export async function getMessages(request: FastifyRequest, reply: FastifyReply) 
   const limit = Math.min(parseInt((request.query as any)?.limit || '50', 10), 100);
   const before = (request.query as any)?.before;
 
+  if (!Types.ObjectId.isValid(chatId)) {
+    return reply.status(400).send({ error: 'Invalid ID format' });
+  }
+  const isMember = await Chat.exists({ _id: chatId, participants: new Types.ObjectId(currentUserId) });
+  if (!isMember) {
+    return reply.status(404).send({ error: 'Chat not found' });
+  }
+
   const query: any = {
     chatId: new Types.ObjectId(chatId),
     deletedFor: { $ne: new Types.ObjectId(currentUserId) },
   };
-  if (before) {
+  if (before && !Number.isNaN(new Date(before).getTime())) {
     query.createdAt = { $lt: new Date(before) };
   }
 
@@ -29,9 +37,11 @@ export async function getMessages(request: FastifyRequest, reply: FastifyReply) 
     .lean();
 
   // Reset unread count for this user in this chat
-  await Chat.findByIdAndUpdate(chatId, {
+  const chat = await Chat.findByIdAndUpdate(chatId, {
     $set: { [`unreadCounts.${currentUserId}`]: 0 },
   });
+
+  await markChatAsRead(chatId, currentUserId, chat?.participants || []);
 
   return reply.send({
     success: true,
@@ -69,6 +79,13 @@ export async function sendMessage(request: FastifyRequest, reply: FastifyReply) 
   }
 
   const { chatId, content, mediaUrl, mediaType, caption, replyTo } = result.data;
+
+  if (!content?.trim() && !mediaUrl) {
+    return reply.status(400).send({ error: 'Message must have text or media' });
+  }
+  if (mediaUrl && !mediaType) {
+    return reply.status(400).send({ error: 'mediaType is required when sending media' });
+  }
 
   // Validate user is a participant of the chat
   const chat = await Chat.findOne({
@@ -146,9 +163,12 @@ export async function sendMessage(request: FastifyRequest, reply: FastifyReply) 
   // Real-time broadcast
   const io = getIO();
   if (io) {
-    io.to(`chat:${chatId}`).emit('message:new', formattedMsg);
+    // Each participant receives the message exactly once, via their personal room
     chat.participants.forEach((pId) => {
-      io.to(`user:${pId.toString()}`).emit('message:new', formattedMsg);
+      io.to(`user:${pId.toString()}`).emit('message:new', {
+        ...formattedMsg,
+        isMe: pId.toString() === currentUserId,
+      });
       io.to(`user:${pId.toString()}`).emit('chat:update', {
         chatId,
         lastMessage: chat.lastMessage,
@@ -212,6 +232,10 @@ export async function reactMessage(request: FastifyRequest, reply: FastifyReply)
   if (!message) {
     return reply.status(404).send({ error: 'Message not found' });
   }
+  const canReact = await Chat.exists({ _id: message.chatId, participants: new Types.ObjectId(currentUserId) });
+  if (!canReact) {
+    return reply.status(404).send({ error: 'Message not found' });
+  }
 
   // Remove previous reaction from this user if exists
   message.reactions = message.reactions.filter(
@@ -254,7 +278,10 @@ export async function uploadMedia(request: FastifyRequest, reply: FastifyReply) 
       return reply.status(400).send({ error: 'No file provided' });
     }
 
-    const folder = ((request.query as any)?.folder || (data.fields as any)?.folder?.value || 'cockatiel/chats') as string;
+    const requestedFolder = ((request.query as any)?.folder || (data.fields as any)?.folder?.value || 'cockatiel/chats') as string;
+    const folder = (ALLOWED_UPLOAD_FOLDERS as readonly string[]).includes(requestedFolder)
+      ? requestedFolder
+      : 'cockatiel/chats';
     const buffer = await data.toBuffer();
     const result = await uploadToCloudinary(buffer, folder);
 
@@ -266,7 +293,8 @@ export async function uploadMedia(request: FastifyRequest, reply: FastifyReply) 
       bytes: (result as any).bytes,
     });
   } catch (error: any) {
-    return reply.status(500).send({ error: error.message || 'Media upload failed' });
+    request.log.error(error);
+    return reply.status(500).send({ error: 'Media upload failed' });
   }
 }
 
@@ -284,6 +312,10 @@ export async function deleteMessage(
   }
 
   const chatId = message.chatId.toString();
+  const isMember = await Chat.exists({ _id: chatId, participants: new Types.ObjectId(currentUserId) });
+  if (!isMember) {
+    return reply.status(404).send({ error: 'Message not found' });
+  }
 
   if (forEveryone) {
     if (message.senderId.toString() !== currentUserId) {
@@ -338,4 +370,51 @@ export async function deleteMessage(
       forEveryone: false,
     });
   }
+}
+
+/**
+ * Marks other people's messages in the chat as read by this user and notifies the senders.
+ * Read receipts are only sent when the reader has them enabled.
+ */
+async function markChatAsRead(chatId: string, readerId: string, participants: Types.ObjectId[]) {
+  const readerObjectId = new Types.ObjectId(readerId);
+  const reader = await User.findById(readerId).select('settings.readReceipts').lean();
+  const sendReceipts = (reader as any)?.settings?.readReceipts !== false;
+
+  const filter = {
+    chatId: new Types.ObjectId(chatId),
+    senderId: { $ne: readerObjectId },
+    readBy: { $ne: readerObjectId },
+  };
+  const update: any = { $addToSet: { readBy: readerObjectId } };
+  if (sendReceipts) {
+    update.$set = { status: 'READ' };
+  }
+  const result = await Message.updateMany(filter, update);
+
+  if (sendReceipts && result.modifiedCount > 0) {
+    const io = getIO();
+    participants.forEach((pId) => {
+      if (pId.toString() !== readerId) {
+        io?.to(`user:${pId.toString()}`).emit('message:read', { chatId, readerId });
+      }
+    });
+  }
+}
+
+export async function markRead(request: FastifyRequest, reply: FastifyReply) {
+  const currentUserId = (request as any).user.userId;
+  const { chatId } = request.params as any;
+  if (!Types.ObjectId.isValid(chatId)) {
+    return reply.status(400).send({ error: 'Invalid ID format' });
+  }
+  const chat = await Chat.findOneAndUpdate(
+    { _id: chatId, participants: new Types.ObjectId(currentUserId) },
+    { $set: { [`unreadCounts.${currentUserId}`]: 0 } }
+  );
+  if (!chat) {
+    return reply.status(404).send({ error: 'Chat not found' });
+  }
+  await markChatAsRead(chatId, currentUserId, chat.participants);
+  return reply.send({ success: true });
 }

@@ -1,8 +1,11 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { Types } from 'mongoose';
 import { Chat } from '../models/Chat.js';
+import { User } from '../models/User.js';
+import { Message } from '../models/Message.js';
 import { CreateDirectChatSchema, CreateGroupChatSchema } from '../schemas/index.js';
 import { getIO } from '../sockets/index.js';
+import { applyPresencePrivacy } from '../services/presence.service.js';
 
 export async function getChats(request: FastifyRequest, reply: FastifyReply) {
   const currentUserId = (request as any).user.userId;
@@ -13,6 +16,17 @@ export async function getChats(request: FastifyRequest, reply: FastifyReply) {
     .populate('participants', 'displayName email avatarUrl isOnline lastSeen')
     .sort({ updatedAt: -1 })
     .lean();
+
+  // Resolve presence privacy once for every participant across all chats
+  const participantMap = new Map<string, any>();
+  chats.forEach((chat: any) =>
+    chat.participants.forEach((p: any) =>
+      participantMap.set(p._id.toString(), { id: p._id.toString(), isOnline: p.isOnline, lastSeen: p.lastSeen })
+    )
+  );
+  const visiblePresence = new Map(
+    (await applyPresencePrivacy(Array.from(participantMap.values()), currentUserId)).map((u) => [u.id, u])
+  );
 
   return reply.send({
     success: true,
@@ -32,7 +46,8 @@ export async function getChats(request: FastifyRequest, reply: FastifyReply) {
           displayName: p.displayName,
           email: p.email,
           avatarUrl: p.avatarUrl,
-          isOnline: p.isOnline,
+          isOnline: Boolean(visiblePresence.get(p._id.toString())?.isOnline),
+          lastSeen: visiblePresence.get(p._id.toString())?.lastSeen ?? null,
         })),
         lastMessage: chat.lastMessage
           ? {
@@ -67,6 +82,15 @@ export async function getChatById(request: FastifyRequest<{ Params: { id: string
     ? (chat.participants as any[]).find((p: any) => p._id.toString() !== currentUserId)
     : null;
 
+  const visiblePresence = new Map(
+    (
+      await applyPresencePrivacy(
+        (chat.participants as any[]).map((p: any) => ({ id: p._id.toString(), isOnline: p.isOnline, lastSeen: p.lastSeen })),
+        currentUserId
+      )
+    ).map((u) => [u.id, u])
+  );
+
   return reply.send({
     success: true,
     chat: {
@@ -79,7 +103,8 @@ export async function getChatById(request: FastifyRequest<{ Params: { id: string
         displayName: p.displayName,
         email: p.email,
         avatarUrl: p.avatarUrl,
-        isOnline: p.isOnline,
+        isOnline: Boolean(visiblePresence.get(p._id.toString())?.isOnline),
+        lastSeen: visiblePresence.get(p._id.toString())?.lastSeen ?? null,
         about: p.about,
       })),
       lastMessage: chat.lastMessage,
@@ -109,6 +134,9 @@ export async function createDirectChat(request: FastifyRequest, reply: FastifyRe
   const { recipientId } = result.data;
   if (recipientId === currentUserId) {
     return reply.status(400).send({ error: 'Cannot start chat with yourself' });
+  }
+  if (!Types.ObjectId.isValid(recipientId) || !(await User.exists({ _id: recipientId }))) {
+    return reply.status(404).send({ error: 'User not found' });
   }
 
   // Check if a direct chat between these two already exists
@@ -158,6 +186,14 @@ export async function createGroupChat(request: FastifyRequest, reply: FastifyRep
   }
 
   const { groupName, groupAvatar, memberIds } = result.data;
+  const uniqueMemberIds = Array.from(new Set(memberIds));
+  if (uniqueMemberIds.some((id) => !Types.ObjectId.isValid(id))) {
+    return reply.status(400).send({ error: 'Invalid member ID' });
+  }
+  const existingCount = await User.countDocuments({ _id: { $in: uniqueMemberIds } });
+  if (existingCount !== uniqueMemberIds.length) {
+    return reply.status(400).send({ error: 'One or more selected users do not exist' });
+  }
   const allParticipantIds = Array.from(new Set([currentUserId, ...memberIds])).map(
     (id) => new Types.ObjectId(id)
   );
@@ -274,7 +310,19 @@ export async function addMembers(
     return reply.status(404).send({ error: 'Group chat not found or access denied' });
   }
 
-  const newMemberObjectIds = memberIds
+  if (!chat.admins?.some((a) => a.toString() === currentUserId)) {
+    return reply.status(403).send({ error: 'Only group admins can add members' });
+  }
+
+  if (memberIds.some((mId) => typeof mId !== 'string' || !Types.ObjectId.isValid(mId))) {
+    return reply.status(400).send({ error: 'Invalid member ID' });
+  }
+  const existingCount = await User.countDocuments({ _id: { $in: memberIds } });
+  if (existingCount !== new Set(memberIds).size) {
+    return reply.status(400).send({ error: 'One or more selected users do not exist' });
+  }
+
+  const newMemberObjectIds = Array.from(new Set(memberIds))
     .filter((mId) => !chat.participants.some((p) => p.toString() === mId))
     .map((mId) => new Types.ObjectId(mId));
 
@@ -283,6 +331,7 @@ export async function addMembers(
   }
 
   chat.participants.push(...newMemberObjectIds);
+  newMemberObjectIds.forEach((id) => chat.unreadCounts.set(id.toString(), 0));
   await chat.save();
 
   const populatedChat = await Chat.findById(id).populate(
@@ -400,10 +449,18 @@ export async function pinMessage(
     return reply.status(404).send({ error: 'Chat not found or access denied' });
   }
 
+  if (!Types.ObjectId.isValid(messageId)) {
+    return reply.status(400).send({ error: 'Invalid ID format' });
+  }
+  const message = await Message.findOne({ _id: messageId, chatId: chat._id }).populate('senderId', 'displayName');
+  if (!message) {
+    return reply.status(404).send({ error: 'Message not found in this chat' });
+  }
+
   const pinnedData = {
-    messageId: new Types.ObjectId(messageId),
-    text: text || 'Pinned message',
-    senderName: senderName || 'User',
+    messageId: message._id,
+    text: message.content || text || 'Pinned message',
+    senderName: (message.senderId as any)?.displayName || senderName || 'User',
     pinnedAt: new Date(),
     pinnedBy: new Types.ObjectId(currentUserId),
   };

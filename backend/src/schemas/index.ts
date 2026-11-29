@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const RegisterSchema = z.object({
   displayName: z.string().min(2, 'Name must be at least 2 characters').max(50),
   email: z.string().email('Please enter a valid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
 });
 
 export const LoginSchema = z.object({
@@ -13,7 +13,7 @@ export const LoginSchema = z.object({
 
 export const VerifyEmailSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
-  code: z.string().length(6, 'Verification code must be 6 digits'),
+  code: z.string().regex(/^\d{6}$/, 'Verification code must be 6 digits'),
 });
 
 export const ForgotPasswordSchema = z.object({
@@ -22,17 +22,12 @@ export const ForgotPasswordSchema = z.object({
 
 export const ResetPasswordSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
-  code: z.string().length(6, 'Verification code must be 6 digits'),
-  newPassword: z.string().min(6, 'Password must be at least 6 characters'),
+  code: z.string().regex(/^\d{6}$/, 'Verification code must be 6 digits'),
+  newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
 });
 
-export const SendOtpSchema = z.object({
+export const ResendVerificationSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
-});
-
-export const VerifyOtpSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
-  code: z.string().length(6, 'OTP must be 6 digits'),
 });
 
 export const UpdateProfileSchema = z.object({
@@ -53,9 +48,11 @@ export const CreateGroupChatSchema = z.object({
 
 export const SendMessageSchema = z.object({
   chatId: z.string().min(1, 'Chat ID is required'),
-  content: z.string().optional(),
+  content: z.string().max(5000).optional(),
   mediaUrl: z.string().url().optional(),
-  mediaType: z.enum(['IMAGE', 'VIDEO', 'AUDIO', 'DOCUMENT']).optional(),
+  mediaType: z
+    .preprocess((v) => (typeof v === 'string' ? v.toUpperCase() : v), z.enum(['IMAGE', 'VIDEO', 'AUDIO', 'DOCUMENT']))
+    .optional(),
   caption: z.string().optional(),
   replyTo: z
     .object({
@@ -73,9 +70,12 @@ export const ReactMessageSchema = z.object({
 });
 
 export const LogCallSchema = z.object({
-  receiverId: z.string().min(1),
+  otherUserId: z.string().min(1),
+  /** true when the current user started the call */
+  isCaller: z.boolean(),
   callType: z.enum(['audio', 'video']),
-  direction: z.enum(['incoming', 'outgoing', 'missed']),
-  duration: z.string().optional(),
-  roomName: z.string().min(1),
+  /** 'completed' = the call was answered; 'missed' = declined or not answered */
+  status: z.enum(['completed', 'missed']),
+  duration: z.string().max(16).optional(),
+  roomName: z.string().min(1).max(64),
 });

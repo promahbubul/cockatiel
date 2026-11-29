@@ -2,8 +2,9 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import multipart from '@fastify/multipart';
-import dotenv from 'dotenv';
+import rateLimit from '@fastify/rate-limit';
 import { Server as SocketIOServer } from 'socket.io';
+import { env } from './config/env.js';
 import { connectDatabase } from './config/db.js';
 import { setupSocketIO } from './sockets/index.js';
 import { authRoutes } from './routes/auth.routes.js';
@@ -13,28 +14,44 @@ import { messageRoutes } from './routes/message.routes.js';
 import { callRoutes } from './routes/call.routes.js';
 import { storyRoutes } from './routes/story.routes.js';
 
-dotenv.config();
-
 const server = Fastify({
   logger: {
     level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
   },
 });
 
+// Invalid MongoDB ObjectIds (and other cast errors) are client mistakes, not server failures.
+server.setErrorHandler((error: any, request, reply) => {
+  if (error?.name === 'CastError' || error?.name === 'BSONError' || /ObjectId/i.test(error?.message || '')) {
+    return reply.status(400).send({ error: 'Invalid ID format' });
+  }
+  if (error?.statusCode && error.statusCode < 500) {
+    return reply.status(error.statusCode).send({ error: error.message });
+  }
+  request.log.error(error);
+  return reply.status(500).send({ error: 'Internal server error' });
+});
+
 async function main() {
   try {
-    // Connect to MongoDB
+    if (env.devMode) {
+      console.warn('⚠️  DEV_MODE is enabled: OTP codes are printed to the console and demo logins are allowed.');
+    }
+
     await connectDatabase();
 
-    // Register Plugins
     await server.register(cors, {
       origin: true,
       credentials: true,
     });
 
     await server.register(jwt, {
-      secret: process.env.JWT_SECRET || 'cockatiel-super-secret-jwt-key-2026',
+      secret: env.jwtSecret,
+      sign: { expiresIn: env.jwtExpiresIn },
     });
+
+    // Routes opt in to rate limiting individually (see auth.routes.ts)
+    await server.register(rateLimit, { global: false });
 
     await server.register(multipart, {
       limits: {
@@ -42,14 +59,12 @@ async function main() {
       },
     });
 
-    // Health check endpoint
     server.get('/health', async () => ({
       status: 'ok',
       service: 'Cockatiel API Backend',
       timestamp: new Date().toISOString(),
     }));
 
-    // Register API Routes
     await server.register(authRoutes, { prefix: '/api/auth' });
     await server.register(userRoutes, { prefix: '/api/users' });
     await server.register(chatRoutes, { prefix: '/api/chats' });
@@ -57,7 +72,6 @@ async function main() {
     await server.register(callRoutes, { prefix: '/api/calls' });
     await server.register(storyRoutes, { prefix: '/api/stories' });
 
-    // Initialize Socket.IO with raw Node HTTP server from Fastify
     const io = new SocketIOServer(server.server, {
       cors: {
         origin: '*',
@@ -66,13 +80,11 @@ async function main() {
       transports: ['websocket', 'polling'],
     });
 
-    setupSocketIO(io);
+    setupSocketIO(io, server);
 
-    const port = Number(process.env.PORT) || 5000;
     const host = '0.0.0.0';
-
-    await server.listen({ port, host });
-    console.log(`🚀 Cockatiel Server running on http://${host}:${port}`);
+    await server.listen({ port: env.port, host });
+    console.log(`🚀 Cockatiel Server running on http://${host}:${env.port}`);
   } catch (err) {
     server.log.error(err);
     process.exit(1);

@@ -1,7 +1,10 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
+import { FastifyInstance } from 'fastify';
+import { Types } from 'mongoose';
 import { User } from '../models/User.js';
 import { Chat } from '../models/Chat.js';
 import { pushService } from '../services/push.service.js';
+import { getChatPartnerIds } from '../services/presence.service.js';
 
 let ioInstance: SocketIOServer | null = null;
 
@@ -9,182 +12,182 @@ export function getIO(): SocketIOServer | null {
   return ioInstance;
 }
 
-export function setupSocketIO(io: SocketIOServer) {
+const isObjectId = (value: unknown): value is string =>
+  typeof value === 'string' && Types.ObjectId.isValid(value);
+
+async function isChatMember(chatId: unknown, userId: string): Promise<boolean> {
+  if (!isObjectId(chatId)) return false;
+  return Boolean(await Chat.exists({ _id: chatId, participants: new Types.ObjectId(userId) }));
+}
+
+/** Users may only signal calls to people they share a chat with. */
+async function sharesChatWith(userId: string, otherUserId: unknown): Promise<boolean> {
+  if (!isObjectId(otherUserId) || otherUserId === userId) return false;
+  return Boolean(
+    await Chat.exists({
+      participants: { $all: [new Types.ObjectId(userId), new Types.ObjectId(otherUserId)] },
+    })
+  );
+}
+
+const sanitizeRoomName = (room: unknown): string =>
+  String(room || '').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 64);
+
+export function setupSocketIO(io: SocketIOServer, fastify: FastifyInstance) {
   ioInstance = io;
-  // Map of userId -> Set of socket IDs for multi-device support
+  // userId -> socket IDs, for multi-device presence
   const userSockets = new Map<string, Set<string>>();
 
-  io.on('connection', (socket: Socket) => {
-    let currentUserId: string | null = null;
+  // Every socket must present a valid JWT; the user id comes from the token, never from the client payload.
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token;
+    if (!token || typeof token !== 'string') {
+      return next(new Error('Unauthorized'));
+    }
+    try {
+      const payload = fastify.jwt.verify<{ userId: string; email: string }>(token);
+      socket.data.userId = payload.userId;
+      next();
+    } catch {
+      next(new Error('Unauthorized'));
+    }
+  });
 
-    // User authentication / register socket
-    socket.on('user:join', async (data: { userId: string }) => {
-      if (!data?.userId) return;
-      currentUserId = data.userId;
-      socket.join(`user:${currentUserId}`);
-      console.log(`[Socket] User ${currentUserId} joined room user:${currentUserId} (socket: ${socket.id})`);
+  /** Sends a presence change only to chat partners, and not at all if the user hides their last seen. */
+  async function broadcastPresence(userId: string, isOnline: boolean, lastSeen: Date) {
+    const user = await User.findById(userId).select('settings.lastSeenPrivacy').lean();
+    if ((user as any)?.settings?.lastSeenPrivacy === 'nobody') return;
+    const partners = await getChatPartnerIds(userId);
+    partners.forEach((pid) => io.to(`user:${pid}`).emit('user:status', { userId, isOnline, lastSeen }));
+  }
 
-      if (!userSockets.has(currentUserId)) {
-        userSockets.set(currentUserId, new Set());
+  /** Online partners whose presence this user is allowed to see. */
+  async function visibleOnlinePartners(userId: string): Promise<string[]> {
+    const partners = await getChatPartnerIds(userId);
+    const online = Array.from(partners).filter((pid) => userSockets.has(pid));
+    if (online.length === 0) return [];
+    const hidden = await User.find({ _id: { $in: online }, 'settings.lastSeenPrivacy': 'nobody' }).select('_id').lean();
+    const hiddenIds = new Set(hidden.map((h: any) => h._id.toString()));
+    return online.filter((pid) => !hiddenIds.has(pid));
+  }
+
+  io.on('connection', async (socket: Socket) => {
+    const userId: string = socket.data.userId;
+
+    socket.join(`user:${userId}`);
+    if (!userSockets.has(userId)) {
+      userSockets.set(userId, new Set());
+    }
+    userSockets.get(userId)!.add(socket.id);
+
+    try {
+      const now = new Date();
+      const user = await User.findByIdAndUpdate(userId, { isOnline: true, lastSeen: now }).select('displayName');
+      socket.data.displayName = user?.displayName || 'User';
+      await broadcastPresence(userId, true, now);
+      socket.emit('user:online_list', await visibleOnlinePartners(userId));
+    } catch (e) {
+      console.error('Error updating online status:', e);
+    }
+
+    // Kept for older clients; identity is already established from the token.
+    socket.on('user:join', () => {});
+
+    socket.on('chat:join', async (chatId: unknown) => {
+      if (await isChatMember(chatId, userId)) {
+        socket.join(`chat:${chatId}`);
       }
-      userSockets.get(currentUserId)!.add(socket.id);
-
-      try {
-        const now = new Date();
-        await User.findByIdAndUpdate(currentUserId, { isOnline: true, lastSeen: now });
-        io.emit('user:status', { userId: currentUserId, isOnline: true, lastSeen: now });
-        socket.emit('user:online_list', Array.from(userSockets.keys()));
-      } catch (e) {
-        console.error('Error updating online status:', e);
-      }
     });
 
-    // Chat room join/leave
-    socket.on('chat:join', (chatId: string) => {
-      socket.join(`chat:${chatId}`);
+    socket.on('chat:leave', (chatId: unknown) => {
+      if (typeof chatId === 'string') socket.leave(`chat:${chatId}`);
     });
 
-    socket.on('chat:leave', (chatId: string) => {
-      socket.leave(`chat:${chatId}`);
+    // Typing indicators: only for rooms this socket was allowed to join
+    socket.on('typing:start', (data: { chatId?: string }) => {
+      if (!data?.chatId || !socket.rooms.has(`chat:${data.chatId}`)) return;
+      socket.to(`chat:${data.chatId}`).emit('typing:start', {
+        chatId: data.chatId,
+        userId,
+        userName: socket.data.displayName,
+      });
     });
 
-    // Typing indicators
-    socket.on('typing:start', (data: { chatId: string; userId: string; userName: string }) => {
-      socket.to(`chat:${data.chatId}`).emit('typing:start', data);
+    socket.on('typing:stop', (data: { chatId?: string }) => {
+      if (!data?.chatId || !socket.rooms.has(`chat:${data.chatId}`)) return;
+      socket.to(`chat:${data.chatId}`).emit('typing:stop', { chatId: data.chatId, userId });
     });
 
-    socket.on('typing:stop', (data: { chatId: string; userId: string }) => {
-      socket.to(`chat:${data.chatId}`).emit('typing:stop', data);
-    });
-
-    // Real-time message dispatch
-    socket.on('message:send', async (data: { chatId: string; message: any }) => {
-      io.to(`chat:${data.chatId}`).emit('message:new', data.message);
-
-      // Also deliver to each participant's user room
-      try {
-        const chat = await Chat.findById(data.chatId).select('participants');
-        if (chat && chat.participants) {
-          chat.participants.forEach((pId) => {
-            io.to(`user:${pId.toString()}`).emit('message:new', data.message);
-          });
-        }
-      } catch (err) {
-        console.error('Error broadcasting message to participants:', err);
-      }
-    });
-
-    // WebRTC Calling Signaling
-    socket.on('call:initiate', (payload: {
+    // Call signaling. Caller identity is filled in by the server.
+    socket.on('call:initiate', async (payload: {
       toUserId: string;
-      caller: { id: string; displayName: string; avatarUrl: string };
       callType: 'audio' | 'video';
       roomName: string;
       chatId?: string;
-      sdpOffer?: any;
     }) => {
-      console.log(`[Socket] Call initiated from ${payload.caller?.id} (${payload.caller?.displayName}) to target user ${payload.toUserId} (${payload.callType})`);
+      if (!(await sharesChatWith(userId, payload?.toUserId))) return;
+
+      const caller = await User.findById(userId).select('displayName avatarUrl').lean();
+      if (!caller) return;
+
+      const callType = payload.callType === 'video' ? 'video' : 'audio';
+      const roomName = sanitizeRoomName(payload.roomName);
+      const callerInfo = { id: userId, displayName: caller.displayName, avatarUrl: caller.avatarUrl || '' };
+      const chatId = isObjectId(payload.chatId) ? payload.chatId : undefined;
+
       io.to(`user:${payload.toUserId}`).emit('call:incoming', {
-        caller: payload.caller,
-        callType: payload.callType,
-        roomName: payload.roomName,
-        chatId: payload.chatId,
-        sdpOffer: payload.sdpOffer,
+        caller: callerInfo,
+        callType,
+        roomName,
+        chatId,
       });
 
-      // Send background push notification for incoming call
-      (async () => {
-        try {
-          const targetUser = await User.findById(payload.toUserId).select('pushToken');
-          if (targetUser?.pushToken) {
-            await pushService.sendPushNotification({
-              to: targetUser.pushToken,
-              title: `📞 Incoming ${payload.callType} call`,
-              body: `${payload.caller?.displayName || 'Someone'} is calling you on Cockatiel 🦜`,
-              sound: 'default',
-              priority: 'high',
-              channelId: 'calls',
-              data: {
-                type: 'call',
-                callType: payload.callType,
-                roomName: payload.roomName,
-                caller: payload.caller,
-              },
-            });
-          }
-        } catch (err) {
-          console.warn('[Socket] Call push notification error:', err);
+      try {
+        const targetUser = await User.findById(payload.toUserId).select('pushToken');
+        if (targetUser?.pushToken) {
+          await pushService.sendPushNotification({
+            to: targetUser.pushToken,
+            title: `Incoming ${callType} call`,
+            body: `${callerInfo.displayName} is calling you on Cockatiel`,
+            sound: 'default',
+            priority: 'high',
+            channelId: 'calls',
+            data: { type: 'call', callType, roomName, caller: callerInfo },
+          });
         }
-      })();
+      } catch (err) {
+        console.warn('[Socket] Call push notification error:', err);
+      }
     });
 
-    socket.on('call:accept', (payload: {
-      toUserId: string;
-      roomName: string;
-      sdpAnswer?: any;
-    }) => {
-      console.log(`[Socket] Call accepted for room ${payload.roomName} to ${payload.toUserId}`);
-      io.to(`user:${payload.toUserId}`).emit('call:accepted', {
-        roomName: payload.roomName,
-        sdpAnswer: payload.sdpAnswer,
+    const relayCallEvent = (incoming: string, outgoing: string) => {
+      socket.on(incoming, async (payload: { toUserId: string; roomName: string; reason?: string }) => {
+        if (!(await sharesChatWith(userId, payload?.toUserId))) return;
+        io.to(`user:${payload.toUserId}`).emit(outgoing, {
+          fromUserId: userId,
+          roomName: sanitizeRoomName(payload.roomName),
+          ...(outgoing === 'call:rejected' ? { reason: payload.reason === 'busy' ? 'busy' : 'declined' } : {}),
+        });
       });
-    });
+    };
 
-    socket.on('call:reject', (payload: {
-      toUserId: string;
-      roomName: string;
-      reason?: string;
-    }) => {
-      console.log(`[Socket] Call rejected for room ${payload.roomName} to ${payload.toUserId}`);
-      io.to(`user:${payload.toUserId}`).emit('call:rejected', {
-        roomName: payload.roomName,
-        reason: payload.reason || 'declined',
-      });
-    });
+    relayCallEvent('call:accept', 'call:accepted');
+    relayCallEvent('call:reject', 'call:rejected');
+    relayCallEvent('call:end', 'call:ended');
 
-    socket.on('call:ice_candidate', (payload: {
-      toUserId: string;
-      candidate: any;
-      roomName: string;
-    }) => {
-      io.to(`user:${payload.toUserId}`).emit('call:ice_candidate', {
-        candidate: payload.candidate,
-        roomName: payload.roomName,
-      });
-    });
-
-    socket.on('call:end', (payload: {
-      toUserId: string;
-      roomName: string;
-    }) => {
-      console.log(`[Socket] Call ended for room ${payload.roomName} to ${payload.toUserId}`);
-      io.to(`user:${payload.toUserId}`).emit('call:ended', {
-        roomName: payload.roomName,
-      });
-    });
-
-    // Disconnect cleanup
     socket.on('disconnect', async () => {
-      if (currentUserId && userSockets.has(currentUserId)) {
-        const set = userSockets.get(currentUserId)!;
-        set.delete(socket.id);
+      const set = userSockets.get(userId);
+      if (!set) return;
+      set.delete(socket.id);
+      if (set.size > 0) return;
 
-        if (set.size === 0) {
-          userSockets.delete(currentUserId);
-          try {
-            await User.findByIdAndUpdate(currentUserId, {
-              isOnline: false,
-              lastSeen: new Date(),
-            });
-            io.emit('user:status', {
-              userId: currentUserId,
-              isOnline: false,
-              lastSeen: new Date(),
-            });
-          } catch (e) {
-            console.error('Error updating offline status:', e);
-          }
-        }
+      userSockets.delete(userId);
+      try {
+        const lastSeen = new Date();
+        await User.findByIdAndUpdate(userId, { isOnline: false, lastSeen });
+        await broadcastPresence(userId, false, lastSeen);
+      } catch (e) {
+        console.error('Error updating offline status:', e);
       }
     });
   });

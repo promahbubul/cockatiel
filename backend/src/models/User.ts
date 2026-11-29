@@ -22,10 +22,12 @@ export interface IUser extends Document {
   verificationCode?: {
     code: string;
     expiresAt: Date;
+    attempts?: number;
   };
   resetPasswordCode?: {
     code: string;
     expiresAt: Date;
+    attempts?: number;
   };
   contacts: Types.ObjectId[];
   pushToken?: string;
@@ -54,10 +56,12 @@ const UserSchema = new Schema<IUser>(
     verificationCode: {
       code: { type: String },
       expiresAt: { type: Date },
+      attempts: { type: Number, default: 0 },
     },
     resetPasswordCode: {
       code: { type: String },
       expiresAt: { type: Date },
+      attempts: { type: Number, default: 0 },
     },
     pushToken: { type: String, default: null },
     contacts: [{ type: Schema.Types.ObjectId, ref: 'User' }],
