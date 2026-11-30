@@ -5,6 +5,7 @@ import { User } from '../models/User.js';
 import { Chat } from '../models/Chat.js';
 import { pushService, PUSH_CHANNELS } from '../services/push.service.js';
 import { getChatPartnerIds } from '../services/presence.service.js';
+import { markDelivered } from '../services/delivery.service.js';
 
 let ioInstance: SocketIOServer | null = null;
 
@@ -90,10 +91,22 @@ export function setupSocketIO(io: SocketIOServer, fastify: FastifyInstance) {
         socket.data.displayName = user?.displayName || 'User';
         await broadcastPresence(userId, true, now);
         socket.emit('user:online_list', await visibleOnlinePartners(userId));
+        // Messages sent while this user was offline have now reached their device
+        await markDelivered(io, userId);
       } catch (e) {
         console.error('Error updating online status:', e);
       }
     })();
+
+    // The app acknowledges messages it received in real time (single tick -> double tick)
+    socket.on('message:ack', async (data: { messageIds?: unknown }) => {
+      if (!Array.isArray(data?.messageIds)) return;
+      try {
+        await markDelivered(io, userId, data.messageIds as string[]);
+      } catch (e) {
+        console.error('Error marking messages delivered:', e);
+      }
+    });
 
     // Kept for older clients; identity is already established from the token.
     socket.on('user:join', () => {});

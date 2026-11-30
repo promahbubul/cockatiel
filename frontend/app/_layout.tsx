@@ -22,6 +22,7 @@ function GlobalCallManager({ children }: { children: React.ReactNode }) {
     if (!user?.id) return;
     const unsub = socketService.onNewMessage((msg: any) => {
       if (msg?.senderId === user.id) return;
+      if (msg?.id) socketService.ackMessages([msg.id]);
       if (msg?.chatId && msg.chatId === soundService.getActiveChat()) return;
       soundService.play('notification');
       soundService.vibrate('notify');

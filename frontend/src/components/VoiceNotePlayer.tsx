@@ -7,9 +7,26 @@ import { COLORS } from '../constants/theme';
 interface VoiceNotePlayerProps {
   audioUrl: string;
   isOutgoing: boolean;
+  /** Loudness samples 0..1 recorded with the note; older notes don't have one */
+  waveform?: number[];
+  /** Known length before playback starts */
+  durationMs?: number;
 }
 
-export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ audioUrl, isOutgoing }) => {
+const BAR_COUNT = 28;
+// Shape used for voice notes recorded before waveforms were saved
+const FALLBACK_SHAPE = [14, 22, 10, 26, 18, 30, 16, 24, 12, 20, 28, 14, 18, 10];
+
+/** Resamples the stored waveform to BAR_COUNT bar heights (px). */
+function barHeights(waveform?: number[]): number[] {
+  if (!waveform || waveform.length === 0) return FALLBACK_SHAPE;
+  return Array.from({ length: BAR_COUNT }, (_, i) => {
+    const v = waveform[Math.min(waveform.length - 1, Math.floor((i / BAR_COUNT) * waveform.length))] ?? 0;
+    return Math.round(4 + v * 26);
+  });
+}
+
+export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ audioUrl, isOutgoing, waveform, durationMs: knownDurationMs }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [positionMs, setPositionMs] = useState(0);
@@ -90,7 +107,8 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ audioUrl, isOu
   };
 
   const progress = durationMs > 0 ? positionMs / durationMs : 0;
-  const waveformHeights = [14, 22, 10, 26, 18, 30, 16, 24, 12, 20, 28, 14, 18, 10];
+  const waveformHeights = barHeights(waveform);
+  const totalMs = durationMs || knownDurationMs || 0;
 
   return (
     <View style={styles.container}>
@@ -144,7 +162,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ audioUrl, isOu
               isOutgoing ? styles.durationOutgoing : styles.durationIncoming,
             ]}
           >
-            {isPlaying || positionMs > 0 ? formatTime(positionMs) : durationMs > 0 ? formatTime(durationMs) : '0:00'}
+            {isPlaying || positionMs > 0 ? formatTime(positionMs) : totalMs > 0 ? formatTime(totalMs) : '0:00'}
           </Text>
 
           {/* Speed Toggle Pill */}
@@ -224,7 +242,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
   },
   barIncomingUnplayed: {
-    backgroundColor: COLORS.border,
+    // COLORS.border was nearly invisible on the light-gray incoming bubble
+    backgroundColor: COLORS.offline,
   },
   metaRow: {
     flexDirection: 'row',

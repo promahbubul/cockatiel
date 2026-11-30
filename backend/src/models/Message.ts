@@ -25,6 +25,10 @@ export interface IMessage extends Document {
   readBy: Types.ObjectId[];
   deletedFor: Types.ObjectId[];
   replyTo?: IReplyTo;
+  /** Voice notes: loudness samples 0..1 used to draw the waveform */
+  waveform?: number[];
+  /** Voice notes: length in milliseconds */
+  durationMs?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +54,8 @@ const MessageSchema = new Schema<IMessage>(
     reactions: [ReactionSchema],
     readBy: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     deletedFor: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+    waveform: { type: [Number], default: undefined },
+    durationMs: { type: Number, default: null },
     replyTo: {
       messageId: { type: Schema.Types.ObjectId, ref: 'Message' },
       senderName: { type: String },

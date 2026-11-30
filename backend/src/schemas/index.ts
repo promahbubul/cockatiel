@@ -54,6 +54,8 @@ export const SendMessageSchema = z.object({
     .preprocess((v) => (typeof v === 'string' ? v.toUpperCase() : v), z.enum(['IMAGE', 'VIDEO', 'AUDIO', 'DOCUMENT']))
     .optional(),
   caption: z.string().optional(),
+  waveform: z.array(z.number().min(0).max(1)).max(40).optional(),
+  durationMs: z.number().int().positive().max(60 * 60 * 1000).optional(),
   replyTo: z
     .object({
       messageId: z.string(),

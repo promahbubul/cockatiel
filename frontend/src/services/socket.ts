@@ -144,6 +144,16 @@ class SocketService {
     return this.registerListener('message:read', callback);
   }
 
+  /** Delivery updates for my messages (the other device received them) */
+  onMessageStatus(callback: (data: { chatId: string; messageIds: string[]; status: 'DELIVERED' }) => void) {
+    return this.registerListener('message:status', callback);
+  }
+
+  /** Confirms to the server that these messages reached this device */
+  ackMessages(messageIds: string[]) {
+    if (messageIds.length > 0) this.socket?.emit('message:ack', { messageIds });
+  }
+
   onMessageDeleted(callback: (data: { messageId: string; chatId: string }) => void) {
     return this.registerListener('message:deleted', callback);
   }

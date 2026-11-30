@@ -207,6 +207,8 @@ export const api = {
       mediaUrl?: string;
       mediaType?: string;
       caption?: string;
+      waveform?: number[];
+      durationMs?: number;
       replyTo?: {
         messageId: string;
         senderName: string;

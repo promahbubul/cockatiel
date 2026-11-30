@@ -56,6 +56,8 @@ export async function getMessages(request: FastifyRequest, reply: FastifyReply) 
       mediaUrl: msg.mediaUrl,
       mediaType: msg.mediaType,
       caption: msg.caption,
+      waveform: msg.waveform?.length ? msg.waveform : undefined,
+      durationMs: msg.durationMs || undefined,
       status: msg.status,
       reactions: msg.reactions || [],
       replyTo: msg.replyTo?.messageId
@@ -78,7 +80,7 @@ export async function sendMessage(request: FastifyRequest, reply: FastifyReply) 
     return reply.status(400).send({ error: result.error.errors[0].message });
   }
 
-  const { chatId, content, mediaUrl, mediaType, caption, replyTo } = result.data;
+  const { chatId, content, mediaUrl, mediaType, caption, replyTo, waveform, durationMs } = result.data;
 
   if (!content?.trim() && !mediaUrl) {
     return reply.status(400).send({ error: 'Message must have text or media' });
@@ -104,6 +106,9 @@ export async function sendMessage(request: FastifyRequest, reply: FastifyReply) 
     mediaUrl: mediaUrl || null,
     mediaType: mediaType || null,
     caption: caption || null,
+    // Voice-note details only make sense for audio
+    waveform: mediaType === 'AUDIO' && waveform?.length ? waveform : undefined,
+    durationMs: mediaType === 'AUDIO' && durationMs ? durationMs : null,
     replyTo: replyTo
       ? {
           messageId: new Types.ObjectId(replyTo.messageId),
@@ -147,6 +152,8 @@ export async function sendMessage(request: FastifyRequest, reply: FastifyReply) 
     mediaUrl: populated.mediaUrl,
     mediaType: populated.mediaType,
     caption: populated.caption,
+    waveform: populated.waveform?.length ? populated.waveform : undefined,
+    durationMs: populated.durationMs || undefined,
     status: populated.status,
     reactions: populated.reactions,
     replyTo: populated.replyTo?.messageId

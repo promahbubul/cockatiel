@@ -38,6 +38,9 @@ export const COLORS = {
   outgoingBubble: '#EA580C',
   outgoingBubbleText: '#FFFFFF',
 
+  // Message status ticks (seen); light blue like WhatsApp, readable on the orange bubble
+  readReceipt: '#7DD3FC',
+
   // Badges & Floating Elements
   unreadBadge: '#EA580C',
   unreadBadgeText: '#FFFFFF',

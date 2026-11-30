@@ -47,6 +47,9 @@ import { api } from '../../src/services/api';
 import { socketService } from '../../src/services/socket';
 import { chatCache } from '../../src/services/chatCache';
 import { soundService } from '../../src/services/soundService';
+import { PulsingDot, LiveWaveform, meteringToLevel, downsampleLevels, LIVE_BAR_COUNT } from '../../src/components/RecordingIndicator';
+
+const WAVEFORM_POINTS = 40;
 import { useAuth } from '../../src/context/AuthContext';
 
 const REACTION_EMOJIS = ['👍', '❤️', '🔥', '😂', '😮', '😢'];
@@ -66,10 +69,12 @@ function mapServerMessage(m: any, currentUserId?: string): Message {
       : 'Just now',
     isOutgoing: m.senderId === currentUserId,
     isRead: m.status === 'READ',
+    status: (typeof m.status === 'string' ? m.status.toLowerCase() : 'sent') as Message['status'],
     reactions: m.reactions,
     imageUrl: type === 'IMAGE' && m.mediaUrl ? m.mediaUrl : undefined,
     audioUrl: type === 'AUDIO' && m.mediaUrl ? m.mediaUrl : undefined,
-    audioDuration: m.audioDuration,
+    audioDuration: m.durationMs ? m.durationMs / 1000 : m.audioDuration,
+    waveform: Array.isArray(m.waveform) ? m.waveform : undefined,
     mediaUrl: m.mediaUrl,
     mediaType: type,
     replyTo: m.replyTo?.messageId ? m.replyTo : undefined,
@@ -138,6 +143,9 @@ export default function ConversationScreen() {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
   const recordingRef = useRef<Audio.Recording | null>(null);
+  // Microphone levels while recording: all samples (saved with the note) + the recent ones (live bars)
+  const levelSamplesRef = useRef<number[]>([]);
+  const [liveLevels, setLiveLevels] = useState<number[]>([]);
   const recordingIntervalRef = useRef<any>(null);
 
   const flatListRef = useRef<FlatList>(null);
@@ -288,8 +296,19 @@ export default function ConversationScreen() {
     // Read receipts for my messages
     const unsubMessageRead = socketService.onMessageRead((data) => {
       if (data.chatId === chatId) {
-        setMessages((prev) => prev.map((m) => (m.isOutgoing && !m.isRead ? { ...m, isRead: true } : m)));
+        setMessages((prev) =>
+          prev.map((m) => (m.isOutgoing && !m.isRead && m.status !== 'sending' && m.status !== 'failed' ? { ...m, isRead: true, status: 'read' } : m))
+        );
       }
+    });
+
+    // Delivery receipts for my messages (✓ -> ✓✓)
+    const unsubMessageStatus = socketService.onMessageStatus((data) => {
+      if (data.chatId !== chatId) return;
+      const delivered = new Set(data.messageIds);
+      setMessages((prev) =>
+        prev.map((m) => (delivered.has(m.id) && m.status === 'sent' ? { ...m, status: 'delivered' } : m))
+      );
     });
 
     // Pinned message listeners
@@ -316,6 +335,7 @@ export default function ConversationScreen() {
       unsubTypingStart?.();
       unsubTypingStop?.();
       unsubMessageRead?.();
+      unsubMessageStatus?.();
       unsubPinned?.();
       unsubUnpinned?.();
       clearInterval(recordingIntervalRef.current);
@@ -355,7 +375,7 @@ export default function ConversationScreen() {
   };
 
   const markFailed = (tempId: string) => {
-    setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, timestamp: 'Not sent' } : m)));
+    setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, timestamp: 'Not sent', status: 'failed' } : m)));
   };
 
   const handleSend = async () => {
@@ -389,6 +409,7 @@ export default function ConversationScreen() {
       timestamp: 'Just now',
       isOutgoing: true,
       isRead: false,
+      status: 'sending',
       replyTo: activeReply,
     };
 
@@ -436,6 +457,7 @@ export default function ConversationScreen() {
         timestamp: 'Uploading...',
         isOutgoing: true,
         isRead: false,
+        status: 'sending',
       };
 
       setMessages((prev) => [...prev, localMessage]);
@@ -537,6 +559,7 @@ export default function ConversationScreen() {
           timestamp: 'Uploading...',
           isOutgoing: true,
           isRead: false,
+          status: 'sending',
         };
 
         setMessages((prev) => [...prev, localMessage]);
@@ -583,7 +606,21 @@ export default function ConversationScreen() {
       });
 
       const recording = new Audio.Recording();
-      await recording.prepareToRecordAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
+      await recording.prepareToRecordAsync({
+        ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
+        isMeteringEnabled: true,
+      });
+      levelSamplesRef.current = [];
+      setLiveLevels([]);
+      recording.setProgressUpdateInterval(100);
+      recording.setOnRecordingStatusUpdate((status) => {
+        // Metering is available on Android/iOS; browsers don't report it
+        if (typeof status.metering === 'number') {
+          const level = meteringToLevel(status.metering);
+          levelSamplesRef.current.push(level);
+          setLiveLevels((prev) => [...prev.slice(-(LIVE_BAR_COUNT - 1)), level]);
+        }
+      });
       await recording.startAsync();
 
       recordingRef.current = recording;
@@ -612,6 +649,8 @@ export default function ConversationScreen() {
     } finally {
       setIsRecording(false);
       setRecordingDuration(0);
+      setLiveLevels([]);
+      levelSamplesRef.current = [];
     }
   };
 
@@ -620,12 +659,16 @@ export default function ConversationScreen() {
       clearInterval(recordingIntervalRef.current);
       if (!recordingRef.current) return;
 
+      const finalStatus = await recordingRef.current.getStatusAsync().catch(() => null);
       await recordingRef.current.stopAndUnloadAsync();
       const uri = recordingRef.current.getURI();
       recordingRef.current = null;
       setIsRecording(false);
       const recordedDuration = recordingDuration;
+      const durationMs = Math.round((finalStatus as any)?.durationMillis || recordedDuration * 1000) || undefined;
+      const waveform = downsampleLevels(levelSamplesRef.current, WAVEFORM_POINTS);
       setRecordingDuration(0);
+      setLiveLevels([]);
 
       if (!uri) return;
 
@@ -642,10 +685,12 @@ export default function ConversationScreen() {
         senderAvatar: currentUserAvatar,
         text: '',
         audioUrl: uri,
-        audioDuration: recordedDuration,
+        audioDuration: durationMs ? durationMs / 1000 : recordedDuration,
+        waveform: waveform.length ? waveform : undefined,
         timestamp: 'Uploading...',
         isOutgoing: true,
         isRead: false,
+        status: 'sending',
       };
 
       setMessages((prev) => [...prev, localMessage]);
@@ -660,9 +705,11 @@ export default function ConversationScreen() {
           chatId,
           mediaUrl: uploadRes.url,
           mediaType: 'AUDIO',
+          durationMs,
+          waveform: waveform.length ? waveform : undefined,
         });
         if (sendRes.success && sendRes.message) {
-          confirmSent(tempId, { ...sendRes.message, audioDuration: recordedDuration });
+          confirmSent(tempId, sendRes.message);
         }
       } catch (sendErr) {
         markFailed(tempId);
@@ -1123,11 +1170,11 @@ export default function ConversationScreen() {
             </TouchableOpacity>
 
             <View style={styles.recordingStatus}>
-              <View style={styles.recordingPulsingDot} />
+              <PulsingDot />
               <Text style={styles.recordingTimerText}>
                 {formatRecordingTime(recordingDuration)}
               </Text>
-              <Text style={styles.recordingLabel}>Recording voice...</Text>
+              <LiveWaveform levels={liveLevels} />
             </View>
 
             <TouchableOpacity
@@ -1650,18 +1697,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  recordingPulsingDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#EF4444',
-    marginRight: 10,
-  },
   recordingTimerText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
     color: COLORS.text,
-    marginRight: 8,
+    marginLeft: 10,
+    marginRight: 12,
+    fontVariant: ['tabular-nums'],
   },
   recordingLabel: {
     fontSize: 13,

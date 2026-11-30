@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, Image, TouchableOpacity, Linking } from 'react-native';
-import { CheckCheck, PhoneCall, PhoneMissed, Video, VideoOff } from 'lucide-react-native';
+import { Check, CheckCheck, Clock, AlertCircle, PhoneCall, PhoneMissed, Video, VideoOff } from 'lucide-react-native';
 import { Message } from '../types';
 import { COLORS } from '../constants/theme';
 import { Avatar } from './Avatar';
@@ -11,6 +11,24 @@ interface MessageBubbleProps {
   showAvatar?: boolean;
   onImagePress?: (uri: string) => void;
   onLongPress?: (message: Message) => void;
+}
+
+/** WhatsApp-style status for my messages, drawn on the orange bubble. */
+function StatusTicks({ status }: { status: NonNullable<Message['status']> }) {
+  const dim = 'rgba(255, 255, 255, 0.75)';
+  switch (status) {
+    case 'sending':
+      return <Clock size={12} color={dim} style={styles.checkIcon} />;
+    case 'failed':
+      return <AlertCircle size={13} color={COLORS.white} style={styles.checkIcon} />;
+    case 'sent':
+      return <Check size={14} color={dim} style={styles.checkIcon} />;
+    case 'delivered':
+      return <CheckCheck size={14} color={dim} style={styles.checkIcon} />;
+    case 'read':
+      // Slightly heavier stroke so the blue stands out on the orange bubble
+      return <CheckCheck size={15} strokeWidth={2.75} color={COLORS.readReceipt} style={styles.checkIcon} />;
+  }
 }
 
 /**
@@ -128,7 +146,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
 
           {Boolean(message.audioUrl) && (
-            <VoiceNotePlayer audioUrl={message.audioUrl!} isOutgoing={isOutgoing} />
+            <VoiceNotePlayer
+              audioUrl={message.audioUrl!}
+              isOutgoing={isOutgoing}
+              waveform={message.waveform}
+              durationMs={message.audioDuration ? message.audioDuration * 1000 : undefined}
+            />
           )}
 
           {Boolean(message.caption) && (
@@ -231,9 +254,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             >
               {message.timestamp}
             </Text>
-            {Boolean(isOutgoing && message.isRead) && (
-              <CheckCheck size={14} color="#FEF3C7" style={styles.checkIcon} />
-            )}
+            {isOutgoing && <StatusTicks status={message.status ?? (message.isRead ? 'read' : 'sent')} />}
           </View>
 
           {/* Reactions badge */}

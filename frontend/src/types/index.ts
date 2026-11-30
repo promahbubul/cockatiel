@@ -22,6 +22,8 @@ export interface ReplyInfo {
   mediaType?: string;
 }
 
+export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+
 export interface Message {
   id: string;
   chatId: string;
@@ -32,12 +34,16 @@ export interface Message {
   imageUrl?: string;
   audioUrl?: string;
   audioDuration?: number;
+  /** Voice notes: loudness samples 0..1 */
+  waveform?: number[];
   mediaUrl?: string;
   mediaType?: 'image' | 'AUDIO' | 'document' | 'file' | string;
   caption?: string;
   timestamp: string;
   isOutgoing: boolean;
   isRead?: boolean;
+  /** Outgoing messages: sending (clock) -> sent (✓) -> delivered (✓✓) -> read (blue ✓✓) */
+  status?: MessageStatus;
   reactions?: Reaction[];
   replyTo?: ReplyInfo;
 }
