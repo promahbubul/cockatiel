@@ -6,6 +6,7 @@ import { Mic, MicOff, Volume2, VolumeX, PhoneOff, MessageSquare } from 'lucide-r
 import { socketService } from '../../src/services/socket';
 import { api } from '../../src/services/api';
 import { agoraService } from '../../src/services/agoraService';
+import { soundService } from '../../src/services/soundService';
 
 export default function AudioCallScreen() {
   const router = useRouter();
@@ -45,6 +46,7 @@ export default function AudioCallScreen() {
     agoraService.initAudioCall(currentRoomName, {
       onRemoteUser: (uid) => {
         if (uid === null || timer) return;
+        soundService.play('callConnected');
         setIsConnected(true);
         timer = setInterval(() => {
           setSeconds((prev) => {
@@ -60,6 +62,7 @@ export default function AudioCallScreen() {
       if (payload?.roomName !== currentRoomName) return;
       if (!hasEndedRef.current) {
         hasEndedRef.current = true;
+        soundService.play('callEnded');
         await agoraService.leave();
         safeExit();
       }
@@ -82,6 +85,7 @@ export default function AudioCallScreen() {
   const handleEndCall = async () => {
     if (hasEndedRef.current) return;
     hasEndedRef.current = true;
+    soundService.play('callEnded');
 
     const duration = formatTime(secondsRef.current);
 

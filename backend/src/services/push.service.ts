@@ -3,6 +3,12 @@
  * Sends push notifications to mobile devices via Expo's free push relay API
  */
 
+/** Android channel ids and bundled sound files; must match frontend/src/services/pushNotification.ts */
+export const PUSH_CHANNELS = {
+  messages: { channelId: 'messages', sound: 'notification.wav' },
+  calls: { channelId: 'incoming_calls', sound: 'ringtone.wav' },
+} as const;
+
 export interface PushNotificationPayload {
   to: string | string[];
   title: string;
@@ -38,12 +44,12 @@ export class PushService {
 
     const messages = validTokens.map((token) => ({
       to: token,
-      sound: payload.sound || 'default',
+      sound: payload.sound || PUSH_CHANNELS.messages.sound,
       title: payload.title,
       body: payload.body,
       data: payload.data || {},
       priority: payload.priority || 'high',
-      channelId: payload.channelId || 'default',
+      channelId: payload.channelId || PUSH_CHANNELS.messages.channelId,
     }));
 
     try {

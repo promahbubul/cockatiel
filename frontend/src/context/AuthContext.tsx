@@ -3,6 +3,7 @@ import { api, setAuthToken, getAuthToken, ApiError } from '../services/api';
 import { socketService } from '../services/socket';
 import { chatCache } from '../services/chatCache';
 import { registerForPushNotificationsAsync } from '../services/pushNotification';
+import { soundService } from '../services/soundService';
 
 export interface UserProfile {
   id: string;
@@ -53,6 +54,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<UserProfile | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  // Keep sound effects and vibration in sync with the user's notification settings
+  useEffect(() => {
+    soundService.configure(user?.settings);
+  }, [user?.settings?.sounds, user?.settings?.vibrate]);
 
   // Initialize auth on launch
   useEffect(() => {

@@ -5,6 +5,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Phone, PhoneOff, Video } from 'lucide-react-native';
 import { socketService } from '../../src/services/socket';
 import { api } from '../../src/services/api';
+import { soundService } from '../../src/services/soundService';
 
 export default function RingingScreen() {
   const router = useRouter();
@@ -73,11 +74,15 @@ export default function RingingScreen() {
   };
 
   useEffect(() => {
+    // Ringtone for the person being called, ringback tone for the caller
+    soundService.startLoop(incoming ? 'ringtone' : 'ringback');
+
     // Auto-timeout if no answer after 22 seconds
     let noAnswerTimer: any;
     if (!incoming) {
       noAnswerTimer = setTimeout(() => {
         setCallStatus('No Answer');
+        soundService.stopLoop().then(() => soundService.play('callEnded'));
         // Stop the other phone from ringing
         if (targetUserId) socketService.endCall({ toUserId: targetUserId, roomName });
         logMissedCall();
@@ -93,6 +98,7 @@ export default function RingingScreen() {
     const unsubAccept = socketService.onCallAccepted((payload) => {
       if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
+      soundService.stopLoop();
       setCallStatus('Connected! Starting call...');
       setTimeout(() => {
         if (isVideo) {
@@ -127,6 +133,7 @@ export default function RingingScreen() {
     const unsubReject = socketService.onCallRejected((payload) => {
       if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
+      soundService.stopLoop().then(() => soundService.play('callBusy'));
       setCallStatus(`Call ${payload?.reason || 'declined'}`);
       if (!incoming) {
         logMissedCall();
@@ -141,6 +148,7 @@ export default function RingingScreen() {
     const unsubEnd = socketService.onCallEnded((payload) => {
       if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
+      soundService.stopLoop().then(() => soundService.play('callEnded'));
       setCallStatus('Call ended');
       setTimeout(() => {
         safeExit();
@@ -149,6 +157,7 @@ export default function RingingScreen() {
 
     return () => {
       clearTimeout(noAnswerTimer);
+      soundService.stopLoop();
       unsubAccept?.();
       unsubReject?.();
       unsubEnd?.();
@@ -156,6 +165,7 @@ export default function RingingScreen() {
   }, [callerName, callerAvatar, isVideo, targetUserId, roomName, incoming, chatId]);
 
   const handleAccept = () => {
+    soundService.stopLoop();
     if (targetUserId) {
       socketService.acceptCall({ toUserId: targetUserId, roomName });
     }
@@ -188,6 +198,7 @@ export default function RingingScreen() {
   };
 
   const handleDecline = () => {
+    soundService.stopLoop().then(() => soundService.play('callEnded'));
     if (incoming) {
       if (targetUserId) {
         socketService.rejectCall({ toUserId: targetUserId, roomName, reason: 'declined' });

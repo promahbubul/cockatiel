@@ -8,7 +8,16 @@
     "scheme": "cockatiel",
     "plugins": [
       "expo-router",
-      "expo-dev-client"
+      "expo-dev-client",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/notification.wav",
+            "./assets/sounds/ringtone.wav"
+          ]
+        }
+      ]
     ],
     "ios": {
       "bundleIdentifier": "app.cockatiel.mobile",

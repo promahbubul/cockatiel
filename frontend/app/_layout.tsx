@@ -2,11 +2,27 @@ import React, { useEffect } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AuthProvider } from '../src/context/AuthContext';
+import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { socketService } from '../src/services/socket';
+import { soundService } from '../src/services/soundService';
 
 function GlobalCallManager({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const { user } = useAuth();
+
+  // Notification chirp for new messages, unless that chat is already open (it plays its own sound)
+  useEffect(() => {
+    if (!user?.id) return;
+    const unsub = socketService.onNewMessage((msg: any) => {
+      if (msg?.senderId === user.id) return;
+      if (msg?.chatId && msg.chatId === soundService.getActiveChat()) return;
+      soundService.play('notification');
+      soundService.vibrate('notify');
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     console.log('[GlobalCallManager] Mounting and registering onIncomingCall listener');

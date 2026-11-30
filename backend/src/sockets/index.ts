@@ -3,7 +3,7 @@ import { FastifyInstance } from 'fastify';
 import { Types } from 'mongoose';
 import { User } from '../models/User.js';
 import { Chat } from '../models/Chat.js';
-import { pushService } from '../services/push.service.js';
+import { pushService, PUSH_CHANNELS } from '../services/push.service.js';
 import { getChatPartnerIds } from '../services/presence.service.js';
 
 let ioInstance: SocketIOServer | null = null;
@@ -71,8 +71,9 @@ export function setupSocketIO(io: SocketIOServer, fastify: FastifyInstance) {
     return online.filter((pid) => !hiddenIds.has(pid));
   }
 
-  io.on('connection', async (socket: Socket) => {
+  io.on('connection', (socket: Socket) => {
     const userId: string = socket.data.userId;
+    socket.data.displayName = 'User';
 
     socket.join(`user:${userId}`);
     if (!userSockets.has(userId)) {
@@ -80,15 +81,19 @@ export function setupSocketIO(io: SocketIOServer, fastify: FastifyInstance) {
     }
     userSockets.get(userId)!.add(socket.id);
 
-    try {
-      const now = new Date();
-      const user = await User.findByIdAndUpdate(userId, { isOnline: true, lastSeen: now }).select('displayName');
-      socket.data.displayName = user?.displayName || 'User';
-      await broadcastPresence(userId, true, now);
-      socket.emit('user:online_list', await visibleOnlinePartners(userId));
-    } catch (e) {
-      console.error('Error updating online status:', e);
-    }
+    // Presence runs in the background: event handlers below must be registered synchronously,
+    // otherwise events the client sends right after connecting (chat:join, call:initiate) are lost.
+    (async () => {
+      try {
+        const now = new Date();
+        const user = await User.findByIdAndUpdate(userId, { isOnline: true, lastSeen: now }).select('displayName');
+        socket.data.displayName = user?.displayName || 'User';
+        await broadcastPresence(userId, true, now);
+        socket.emit('user:online_list', await visibleOnlinePartners(userId));
+      } catch (e) {
+        console.error('Error updating online status:', e);
+      }
+    })();
 
     // Kept for older clients; identity is already established from the token.
     socket.on('user:join', () => {});
@@ -149,9 +154,9 @@ export function setupSocketIO(io: SocketIOServer, fastify: FastifyInstance) {
             to: targetUser.pushToken,
             title: `Incoming ${callType} call`,
             body: `${callerInfo.displayName} is calling you on Cockatiel`,
-            sound: 'default',
+            sound: PUSH_CHANNELS.calls.sound,
             priority: 'high',
-            channelId: 'calls',
+            channelId: PUSH_CHANNELS.calls.channelId,
             data: { type: 'call', callType, roomName, caller: callerInfo },
           });
         }

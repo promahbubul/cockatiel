@@ -46,6 +46,7 @@ import { MessageBubble } from '../../src/components/MessageBubble';
 import { api } from '../../src/services/api';
 import { socketService } from '../../src/services/socket';
 import { chatCache } from '../../src/services/chatCache';
+import { soundService } from '../../src/services/soundService';
 import { useAuth } from '../../src/context/AuthContext';
 
 const REACTION_EMOJIS = ['👍', '❤️', '🔥', '😂', '😮', '😢'];
@@ -157,6 +158,7 @@ export default function ConversationScreen() {
 
     // Join socket room
     socketService.joinChat(chatId);
+    soundService.setActiveChat(chatId);
 
     // Fetch chat info and message history if MongoDB ObjectId (24 chars) or real chat
     const loadChatData = async () => {
@@ -229,6 +231,8 @@ export default function ConversationScreen() {
         // The chat is open, so an incoming message is read immediately
         if (!formatted.isOutgoing && chatId.length === 24) {
           api.messages.markRead(chatId).catch(() => {});
+          // The server delivers each message once per user, so this plays once
+          soundService.play('messageReceived');
         }
 
         setTimeout(() => {
@@ -304,6 +308,7 @@ export default function ConversationScreen() {
 
     return () => {
       socketService.leaveChat(chatId);
+      if (soundService.getActiveChat() === chatId) soundService.setActiveChat(null);
       unsubscribeMessage?.();
       unsubMessageReact?.();
       unsubMessageDeleted?.();
@@ -339,6 +344,7 @@ export default function ConversationScreen() {
 
   /** Replaces an optimistic message with the saved one (or drops it if the socket already delivered it). */
   const confirmSent = (tempId: string, serverMessage: any) => {
+    soundService.play('messageSent');
     const saved = mapServerMessage(serverMessage, user?.id);
     setMessages((prev) => {
       if (prev.some((m) => m.id === saved.id)) {
@@ -581,6 +587,7 @@ export default function ConversationScreen() {
       await recording.startAsync();
 
       recordingRef.current = recording;
+      soundService.play('recordStart');
       setIsRecording(true);
       setRecordingDuration(0);
 

@@ -50,6 +50,22 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
       return null;
     }
 
+    // Android: sounds belong to channels. Ids/sounds must match PUSH_CHANNELS in backend/src/services/push.service.ts
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('messages', {
+        name: 'Messages',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: 'notification.wav',
+        vibrationPattern: [0, 60, 80, 60],
+      });
+      await Notifications.setNotificationChannelAsync('incoming_calls', {
+        name: 'Incoming calls',
+        importance: Notifications.AndroidImportance.MAX,
+        sound: 'ringtone.wav',
+        vibrationPattern: [0, 800, 1200, 800],
+      });
+    }
+
     // Get Expo push token
     const tokenData = await Notifications.getExpoPushTokenAsync().catch(() => null);
     const token = tokenData?.data;
