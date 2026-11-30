@@ -16,7 +16,10 @@
         "NSMicrophoneUsageDescription": "Cockatiel uses the microphone for voice calls, video calls and voice notes.",
         "NSCameraUsageDescription": "Cockatiel uses the camera for video calls and to take photos.",
         "NSPhotoLibraryUsageDescription": "Cockatiel needs access to your photos to share images.",
-        "UIBackgroundModes": ["audio", "voip"]
+        "UIBackgroundModes": [
+          "audio",
+          "voip"
+        ]
       }
     },
     "android": {
@@ -28,7 +31,15 @@
         "android.permission.BLUETOOTH_CONNECT",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.INTERNET"
-      ]
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
+      }
+    },
+    "icon": "./assets/images/icon.png",
+    "web": {
+      "favicon": "./assets/images/favicon.png"
     }
   }
 }

@@ -1,9 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { MessageSquare, ArrowRight, ShieldCheck, Zap } from 'lucide-react-native';
+import { ArrowRight, ShieldCheck, Zap } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
+
+const LOGO = require('../../assets/images/logo.png');
 
 export default function WelcomeScreen() {
   const router = useRouter();
@@ -13,9 +15,7 @@ export default function WelcomeScreen() {
       <View style={styles.container}>
         {/* Top Logo / Hero Icon */}
         <View style={styles.heroSection}>
-          <View style={styles.logoCircle}>
-            <MessageSquare size={52} color="#FFFFFF" />
-          </View>
+          <Image source={LOGO} style={styles.logo} resizeMode="contain" accessibilityLabel="Cockatiel" />
           <Text style={styles.brandTitle}>Cockatiel</Text>
           <Text style={styles.brandSubtitle}>
             Fast, secure, real-time messaging and crystal-clear voice & video calls.
@@ -84,19 +84,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 40,
   },
-  logoCircle: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: COLORS.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 20,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 6,
+  logo: {
+    width: 128,
+    height: 128,
+    marginBottom: 16,
   },
   brandTitle: {
     fontSize: 36,
