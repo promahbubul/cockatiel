@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowRight, ShieldCheck, Zap } from 'lucide-react-native';
+import { ArrowRight } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
 
 const LOGO = require('../../assets/images/logo.png');
@@ -17,32 +17,7 @@ export default function WelcomeScreen() {
         <View style={styles.heroSection}>
           <Image source={LOGO} style={styles.logo} resizeMode="contain" accessibilityLabel="Cockatiel" />
           <Text style={styles.brandTitle}>Cockatiel</Text>
-          <Text style={styles.brandSubtitle}>
-            Fast, secure, real-time messaging and crystal-clear voice & video calls.
-          </Text>
-        </View>
-
-        {/* Features Preview */}
-        <View style={styles.featuresSection}>
-          <View style={styles.featureItem}>
-            <View style={styles.featureIcon}>
-              <Zap size={20} color={COLORS.primary} />
-            </View>
-            <View style={styles.featureText}>
-              <Text style={styles.featureTitle}>Instant Real-Time Chat</Text>
-              <Text style={styles.featureDesc}>Enjoy zero-latency messaging with read receipts and reactions.</Text>
-            </View>
-          </View>
-
-          <View style={styles.featureItem}>
-            <View style={styles.featureIcon}>
-              <ShieldCheck size={20} color={COLORS.primary} />
-            </View>
-            <View style={styles.featureText}>
-              <Text style={styles.featureTitle}>Private & Protected</Text>
-              <Text style={styles.featureDesc}>Your conversations and media stay private and encrypted.</Text>
-            </View>
-          </View>
+          <Text style={styles.brandSubtitle}>Chat and call your flock.</Text>
         </View>
 
         {/* CTA Buttons */}
@@ -53,7 +28,7 @@ export default function WelcomeScreen() {
             activeOpacity={0.8}
           >
             <Text style={styles.ctaText}>Get Started</Text>
-            <ArrowRight size={20} color="#FFFFFF" />
+            <ArrowRight size={20} color={COLORS.white} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -77,12 +52,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     paddingHorizontal: 24,
-    justifyContent: 'space-between',
     paddingVertical: 20,
   },
+  // Logo, name and tagline sit in the middle of the space above the buttons
   heroSection: {
+    flex: 1,
     alignItems: 'center',
-    marginTop: 40,
+    justifyContent: 'center',
   },
   logo: {
     width: 128,
@@ -103,37 +79,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 16,
   },
-  featuresSection: {
-    marginVertical: 20,
-  },
-  featureItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  featureIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: COLORS.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 16,
-  },
-  featureText: {
-    flex: 1,
-  },
-  featureTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.text,
-    marginBottom: 2,
-  },
-  featureDesc: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    lineHeight: 18,
-  },
   footerSection: {
     marginBottom: 10,
   },
@@ -153,7 +98,7 @@ const styles = StyleSheet.create({
   ctaText: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: COLORS.white,
     marginRight: 8,
   },
   loginSecondaryButton: {
