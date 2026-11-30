@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react-native';
+import { ChevronLeft, Mail, Lock, Eye, EyeOff, ArrowRight, MessageSquare } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
 import { useAuth } from '../../src/context/AuthContext';
 
@@ -53,30 +53,6 @@ export default function LoginScreen() {
     }
   };
 
-  const DEMO_ACCOUNTS = [
-    { name: 'Alex Johnson', email: 'alex@cockatiel.app', initials: 'AJ' },
-    { name: 'Emma Watson', email: 'emma@cockatiel.app', initials: 'EW' },
-    { name: 'Oliver Smith', email: 'oliver@cockatiel.app', initials: 'OS' },
-    { name: 'Lucas Chen', email: 'lucas@cockatiel.app', initials: 'LC' },
-    { name: 'Mia Wong', email: 'mia@cockatiel.app', initials: 'MW' },
-  ];
-
-  const handleQuickLogin = async (demoEmail: string) => {
-    setEmail(demoEmail);
-    setPassword('password123');
-    setErrorMessage('');
-    setLoading(true);
-
-    const result = await login(demoEmail, 'password123');
-    setLoading(false);
-
-    if (result.success) {
-      router.replace('/(tabs)');
-    } else {
-      setErrorMessage(result.error || 'Failed to login with demo account');
-    }
-  };
-
   const canSubmit = isValidEmail(email) && password.length >= 1 && !loading;
 
   return (
@@ -101,12 +77,13 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Title Section */}
+          <View style={styles.centerContent}>
+          {/* Logo + Title */}
           <View style={styles.titleSection}>
+            <View style={styles.logoCircle}>
+              <MessageSquare size={34} color={COLORS.white} />
+            </View>
             <Text style={styles.title}>Sign In</Text>
-            <Text style={styles.subtitle}>
-              Enter your email and password to access your conversations.
-            </Text>
           </View>
 
           {/* Form */}
@@ -187,43 +164,15 @@ export default function LoginScreen() {
               activeOpacity={0.8}
             >
               {loading ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color={COLORS.white} size="small" />
               ) : (
                 <>
                   <Text style={styles.submitButtonText}>Sign In</Text>
-                  <ArrowRight size={18} color="#FFFFFF" />
+                  <ArrowRight size={18} color={COLORS.white} />
                 </>
               )}
             </TouchableOpacity>
-
-            {/* Seeded test accounts: development builds only */}
-            {__DEV__ && (
-            <View style={styles.demoSection}>
-              <Text style={styles.demoSectionTitle}>TEST ACCOUNTS</Text>
-              <View style={styles.demoGrid}>
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <TouchableOpacity
-                    key={acc.email}
-                    style={[
-                      styles.demoAccountChip,
-                      email === acc.email && styles.demoAccountChipActive,
-                    ]}
-                    onPress={() => handleQuickLogin(acc.email)}
-                    disabled={loading}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.initialsCircle}>
-                      <Text style={styles.initialsText}>{acc.initials}</Text>
-                    </View>
-                    <View style={styles.demoAccountInfo}>
-                      <Text style={styles.demoAccountName}>{acc.name}</Text>
-                      <Text style={styles.demoAccountEmail}>{acc.email}</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-            )}
+          </View>
           </View>
         </ScrollView>
 
@@ -248,12 +197,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
+    flexGrow: 1,
     paddingHorizontal: 24,
     paddingTop: 8,
     paddingBottom: 24,
   },
   header: {
     marginBottom: 16,
+  },
+  // Vertically centers the logo, title and form in the space below the back button
+  centerContent: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingBottom: 40,
   },
   backButton: {
     width: 36,
@@ -262,19 +218,29 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   titleSection: {
-    marginBottom: 24,
+    alignItems: 'center',
+    marginBottom: 28,
+  },
+  // Same mark as the welcome screen, at a smaller size
+  logoCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+    shadowColor: COLORS.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    elevation: 6,
   },
   title: {
     fontSize: 26,
     fontWeight: '700',
     color: COLORS.text,
     letterSpacing: -0.4,
-    marginBottom: 6,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: COLORS.textSecondary,
-    lineHeight: 20,
   },
   form: {
     gap: 16,
@@ -308,8 +274,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
   },
   inputWrapperError: {
-    borderColor: '#EF4444',
-    backgroundColor: '#FEF2F2',
+    borderColor: COLORS.missedCall,
   },
   inputIcon: {
     marginRight: 10,
@@ -323,19 +288,19 @@ const styles = StyleSheet.create({
     padding: 6,
   },
   errorContainer: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#FEE2E2',
+    borderColor: COLORS.missedCall,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 12,
   },
   errorText: {
     fontSize: 13,
-    color: '#DC2626',
+    color: COLORS.missedCall,
     fontWeight: '500',
   },
   submitButton: {
-    backgroundColor: '#CBD5E1',
+    backgroundColor: COLORS.offline,
     height: 50,
     borderRadius: 12,
     flexDirection: 'row',
@@ -350,66 +315,7 @@ const styles = StyleSheet.create({
   submitButtonText: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#FFFFFF',
-  },
-  demoSection: {
-    marginTop: 16,
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  demoSectionTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 10,
-    letterSpacing: 0.6,
-  },
-  demoGrid: {
-    gap: 6,
-  },
-  demoAccountChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.card,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  demoAccountChipActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLight,
-  },
-  initialsCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: COLORS.surfaceSubtle,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 10,
-  },
-  initialsText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-  },
-  demoAccountInfo: {
-    flex: 1,
-  },
-  demoAccountName: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  demoAccountEmail: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginTop: 1,
+    color: COLORS.white,
   },
   footer: {
     flexDirection: 'row',
