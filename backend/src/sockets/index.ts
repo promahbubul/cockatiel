@@ -176,6 +176,8 @@ export function setupSocketIO(io: SocketIOServer, fastify: FastifyInstance) {
       });
     };
 
+    // Sent by the callee's app as soon as the incoming call reaches it ("Calling…" -> "Ringing…")
+    relayCallEvent('call:ringing', 'call:ringing');
     relayCallEvent('call:accept', 'call:accepted');
     relayCallEvent('call:reject', 'call:rejected');
     relayCallEvent('call:end', 'call:ended');

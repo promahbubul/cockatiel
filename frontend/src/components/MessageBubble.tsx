@@ -13,6 +13,36 @@ interface MessageBubbleProps {
   onLongPress?: (message: Message) => void;
 }
 
+/**
+ * Call events are stored as plain messages: "📞 Audio call • 00:06", "📹 Missed video call".
+ * Note the `u` flag: the emoji are two UTF-16 units, and without it only half was removed,
+ * which rendered as a broken "�" character.
+ */
+function parseCallLog(text?: string) {
+  const match = text?.match(/^(📞|📹)\s*(.*)$/u);
+  if (!match) return null;
+  const video = match[1] === '📹';
+  const missed = /missed/i.test(match[2]);
+  const duration = match[2].match(/(\d+):(\d{2})/);
+  const kind = video ? 'video' : 'audio';
+  const label = video ? 'Video call' : 'Audio call';
+
+  return {
+    video,
+    missed,
+    // The caller didn't "miss" anything: for them it's a call nobody answered
+    title: (isOutgoing: boolean) => (missed && !isOutgoing ? `Missed ${kind} call` : label),
+    subtitle: (isOutgoing: boolean) => {
+      if (missed) return isOutgoing ? 'No answer' : '';
+      if (!duration) return '';
+      const mins = parseInt(duration[1], 10);
+      const secs = parseInt(duration[2], 10);
+      if (mins === 0) return `${secs} sec`;
+      return secs === 0 ? `${mins} min` : `${mins} min ${secs} sec`;
+    },
+  };
+}
+
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
   message,
   showAvatar = true,
@@ -20,6 +50,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onLongPress,
 }) => {
   const isOutgoing = message.isOutgoing;
+  const callLog = parseCallLog(message.text);
 
   return (
     <View
@@ -113,26 +144,28 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
 
           {Boolean(message.text) && (
-            Boolean(message.text?.startsWith('📞') || message.text?.startsWith('📹')) ? (
+            callLog ? (
               <View style={styles.callLogCard}>
                 <View
                   style={[
                     styles.callIconBox,
-                    message.text?.includes('Missed')
+                    isOutgoing
+                      ? styles.callIconBoxOutgoing
+                      : callLog.missed
                       ? styles.callIconBoxMissed
-                      : (isOutgoing ? styles.callIconBoxOutgoing : styles.callIconBoxIncoming),
+                      : styles.callIconBoxIncoming,
                   ]}
                 >
-                  {message.text?.includes('Missed') ? (
-                    message.text?.startsWith('📹') ? (
-                      <VideoOff size={18} color="#EF4444" />
+                  {callLog.missed ? (
+                    callLog.video ? (
+                      <VideoOff size={18} color={isOutgoing ? COLORS.white : COLORS.missedCall} />
                     ) : (
-                      <PhoneMissed size={18} color="#EF4444" />
+                      <PhoneMissed size={18} color={isOutgoing ? COLORS.white : COLORS.missedCall} />
                     )
-                  ) : message.text?.startsWith('📹') ? (
-                    <Video size={18} color={isOutgoing ? '#FED7AA' : '#10B981'} />
+                  ) : callLog.video ? (
+                    <Video size={18} color={isOutgoing ? COLORS.white : COLORS.online} />
                   ) : (
-                    <PhoneCall size={18} color={isOutgoing ? '#FED7AA' : '#10B981'} />
+                    <PhoneCall size={18} color={isOutgoing ? COLORS.white : COLORS.online} />
                   )}
                 </View>
                 <View style={styles.callLogDetails}>
@@ -140,21 +173,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     style={[
                       styles.callLogTitle,
                       isOutgoing ? styles.outgoingText : styles.incomingText,
-                      message.text?.includes('Missed') && { color: isOutgoing ? '#FCA5A5' : '#EF4444' },
+                      !isOutgoing && callLog.missed && { color: COLORS.missedCall },
                     ]}
                   >
-                    {message.text?.includes('Missed')
-                      ? message.text?.startsWith('📹') ? 'Missed video call' : 'Missed audio call'
-                      : message.text?.startsWith('📹') ? 'Video call' : 'Audio call'}
+                    {callLog.title(isOutgoing)}
                   </Text>
-                  <Text
-                    style={[
-                      styles.callLogSubtitle,
-                      isOutgoing ? { color: '#FFE4D6' } : { color: COLORS.textSecondary },
-                    ]}
-                  >
-                    {message.text?.replace(/^[📞📹]\s*/, '')}
-                  </Text>
+                  {callLog.subtitle(isOutgoing) ? (
+                    <Text style={[styles.callLogSubtitle, isOutgoing ? styles.callLogSubtitleOutgoing : styles.callLogSubtitleIncoming]}>
+                      {callLog.subtitle(isOutgoing)}
+                    </Text>
+                  ) : null}
                 </View>
               </View>
             ) : Boolean(message.mediaUrl && message.text?.startsWith('📄')) ? (
@@ -402,10 +430,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   callIconBoxMissed: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
   },
   callIconBoxOutgoing: {
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
   },
   callIconBoxIncoming: {
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
@@ -415,11 +443,16 @@ const styles = StyleSheet.create({
   },
   callLogTitle: {
     fontSize: 14,
-    fontWeight: '700',
-    marginBottom: 2,
+    fontWeight: '600',
   },
   callLogSubtitle: {
     fontSize: 12,
     fontWeight: '500',
+  },
+  callLogSubtitleOutgoing: {
+    color: 'rgba(255, 255, 255, 0.8)',
+  },
+  callLogSubtitleIncoming: {
+    color: COLORS.textSecondary,
   },
 });

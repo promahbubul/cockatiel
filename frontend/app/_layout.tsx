@@ -1,10 +1,17 @@
 import React, { useEffect } from 'react';
 import { Stack, useRouter } from 'expo-router';
+import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { socketService } from '../src/services/socket';
 import { soundService } from '../src/services/soundService';
+
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  const style = document.createElement('style');
+  style.textContent = ':focus:not(:focus-visible) { outline: none; }';
+  document.head.appendChild(style);
+}
 
 function GlobalCallManager({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -27,7 +34,9 @@ function GlobalCallManager({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     console.log('[GlobalCallManager] Mounting and registering onIncomingCall listener');
     const unsub = socketService.onIncomingCall((payload) => {
-      console.log('[GlobalCallManager] INCOMING CALL RECEIVED:', payload);
+      if (payload?.caller?.id && payload?.roomName) {
+        socketService.notifyRinging({ toUserId: payload.caller.id, roomName: payload.roomName });
+      }
       router.push({
         pathname: '/call/ringing',
         params: {

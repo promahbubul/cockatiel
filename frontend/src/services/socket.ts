@@ -165,6 +165,11 @@ class SocketService {
     return this.registerListener('call:ended', callback);
   }
 
+  /** The other person's device received the call and is ringing. */
+  onCallRinging(callback: (payload: { fromUserId: string; roomName: string }) => void) {
+    return this.registerListener('call:ringing', callback);
+  }
+
   /** The server fills in the caller's identity from the authenticated socket. */
   initiateCall(payload: { toUserId: string; callType: 'audio' | 'video'; roomName: string; chatId?: string }) {
     this.socket?.emit('call:initiate', payload);
@@ -180,6 +185,11 @@ class SocketService {
 
   endCall(payload: { toUserId: string; roomName: string }) {
     this.socket?.emit('call:end', payload);
+  }
+
+  /** Tells the caller that this device received their call and is ringing. */
+  notifyRinging(payload: { toUserId: string; roomName: string }) {
+    this.socket?.emit('call:ringing', payload);
   }
 
   on(event: string, callback: (data: any) => void) {

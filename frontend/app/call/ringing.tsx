@@ -1,11 +1,47 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Image, Animated, Easing } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Phone, PhoneOff, Video } from 'lucide-react-native';
 import { socketService } from '../../src/services/socket';
 import { api } from '../../src/services/api';
 import { soundService } from '../../src/services/soundService';
+import { COLORS } from '../../src/constants/theme';
+import { isRealPhoto, initialsOf } from '../../src/utils/avatar';
+
+/** A soft ring that grows and fades out, repeating; `delay` staggers multiple rings. */
+function PulseRing({ delay }: { delay: number }) {
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.timing(progress, {
+          toValue: 1,
+          duration: 2000,
+          easing: Easing.out(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [delay, progress]);
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.pulseRing,
+        {
+          opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.8, 0] }),
+          transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1, 1.7] }) }],
+        },
+      ]}
+    />
+  );
+}
 
 export default function RingingScreen() {
   const router = useRouter();
@@ -21,9 +57,7 @@ export default function RingingScreen() {
   } = useLocalSearchParams();
 
   const callerName = (name as string) || 'User';
-  const callerAvatar =
-    (avatar as string) ||
-    'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400&auto=format&fit=crop&q=80';
+  const callerAvatar = (avatar as string) || '';
   const isVideo = type === 'video';
   const incoming = isIncoming === 'true';
   const targetUserId = (incoming ? fromUserId : toUserId) as string;
@@ -57,13 +91,8 @@ export default function RingingScreen() {
       .catch(() => {});
   };
 
-  const [callStatus, setCallStatus] = useState<string>(
-    incoming
-      ? isVideo
-        ? 'Incoming Video Call...'
-        : 'Incoming Audio Call...'
-      : 'Ringing...'
-  );
+  // Outgoing calls show "Calling…" until the other device confirms it is ringing (like WhatsApp)
+  const [callStatus, setCallStatus] = useState<string>(incoming ? 'Incoming' : 'Calling…');
 
   const safeExit = () => {
     if (router.canGoBack()) {
@@ -75,7 +104,16 @@ export default function RingingScreen() {
 
   useEffect(() => {
     // Ringtone for the person being called, ringback tone for the caller
-    soundService.startLoop(incoming ? 'ringtone' : 'ringback');
+    // Callee hears the ringtone right away; the caller's ringback starts only once the other phone rings
+    if (incoming) soundService.startLoop('ringtone');
+
+    let isRinging = false;
+    const unsubRinging = socketService.onCallRinging((payload) => {
+      if (incoming || payload?.roomName !== roomName || isRinging) return;
+      isRinging = true;
+      setCallStatus('Ringing…');
+      soundService.startLoop('ringback');
+    });
 
     // Auto-timeout if no answer after 22 seconds
     let noAnswerTimer: any;
@@ -99,7 +137,7 @@ export default function RingingScreen() {
       if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
       soundService.stopLoop();
-      setCallStatus('Connected! Starting call...');
+      setCallStatus('Connecting…');
       setTimeout(() => {
         if (isVideo) {
           router.replace({
@@ -134,7 +172,7 @@ export default function RingingScreen() {
       if (payload?.roomName !== roomName) return;
       clearTimeout(noAnswerTimer);
       soundService.stopLoop().then(() => soundService.play('callBusy'));
-      setCallStatus(`Call ${payload?.reason || 'declined'}`);
+      setCallStatus(payload?.reason === 'busy' ? 'Busy' : 'Declined');
       if (!incoming) {
         logMissedCall();
         sendMissedCallMessage();
@@ -158,6 +196,7 @@ export default function RingingScreen() {
     return () => {
       clearTimeout(noAnswerTimer);
       soundService.stopLoop();
+      unsubRinging?.();
       unsubAccept?.();
       unsubReject?.();
       unsubEnd?.();
@@ -214,96 +253,57 @@ export default function RingingScreen() {
     safeExit();
   };
 
+  const callTypeLabel = isVideo ? 'Video call' : 'Audio call';
+
   return (
     <SafeAreaView style={styles.container}>
-      {/* Top Header */}
+      {/* Caller */}
       <View style={styles.topSection}>
-        <Text style={styles.statusText}>{callStatus}</Text>
-        <Text style={styles.nameText}>{callerName}</Text>
+        <Text style={styles.statusText}>
+          {callTypeLabel} · {callStatus}
+        </Text>
+        <Text style={styles.nameText} numberOfLines={1}>
+          {callerName}
+        </Text>
       </View>
 
-      {/* Pulsing Avatar Area */}
+      {/* Avatar with pulsing rings */}
       <View style={styles.centerSection}>
-        <View style={styles.outerRing}>
-          <View style={styles.middleRing}>
-            <Image source={{ uri: callerAvatar }} style={styles.avatar} />
-          </View>
-        </View>
-      </View>
-
-      {/* Action Buttons */}
-      <View style={styles.bottomSection}>
-        {__DEV__ && !incoming && (
-          <View style={styles.simulateBox}>
-            <TouchableOpacity
-              style={styles.simulateBtn}
-              onPress={() => {
-                setCallStatus('Connected! Starting call...');
-                setTimeout(() => {
-                  if (isVideo) {
-                    router.replace({
-                      pathname: '/call/video',
-                      params: {
-                        name: callerName,
-                        avatar: callerAvatar,
-                        toUserId: targetUserId,
-                        roomName,
-                        isCaller: 'true',
-                        chatId,
-                      },
-                    });
-                  } else {
-                    router.replace({
-                      pathname: '/call/audio',
-                      params: {
-                        name: callerName,
-                        avatar: callerAvatar,
-                        toUserId: targetUserId,
-                        roomName,
-                        isCaller: 'true',
-                        chatId,
-                      },
-                    });
-                  }
-                }, 300);
-              }}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.simulateBtnText}>Simulate Answer (Quick Test) 📞</Text>
-            </TouchableOpacity>
-            <Text style={styles.simulateHint}>
-              Tip: For live calling, open an incognito window and log into {callerName}
-            </Text>
+        <PulseRing delay={0} />
+        <PulseRing delay={1000} />
+        {isRealPhoto(callerAvatar) ? (
+          <Image source={{ uri: callerAvatar }} style={styles.avatar} />
+        ) : (
+          <View style={[styles.avatar, styles.initialsAvatar]}>
+            <Text style={styles.initialsText}>{initialsOf(callerName)}</Text>
           </View>
         )}
+      </View>
 
+      {/* Actions */}
+      <View style={styles.bottomSection}>
         {incoming ? (
           <View style={styles.actionsRow}>
-            <TouchableOpacity
-              style={[styles.actionBtn, styles.declineBtn]}
-              onPress={handleDecline}
-              activeOpacity={0.8}
-            >
-              <PhoneOff size={28} color="#FFFFFF" />
-            </TouchableOpacity>
+            <View style={styles.actionItem}>
+              <TouchableOpacity style={[styles.actionBtn, styles.declineBtn]} onPress={handleDecline} activeOpacity={0.8}>
+                <PhoneOff size={28} color={COLORS.white} />
+              </TouchableOpacity>
+              <Text style={styles.actionLabel}>Decline</Text>
+            </View>
 
-            <TouchableOpacity
-              style={[styles.actionBtn, styles.acceptBtn]}
-              onPress={handleAccept}
-              activeOpacity={0.8}
-            >
-              {isVideo ? <Video size={28} color="#FFFFFF" /> : <Phone size={28} color="#FFFFFF" />}
-            </TouchableOpacity>
+            <View style={styles.actionItem}>
+              <TouchableOpacity style={[styles.actionBtn, styles.acceptBtn]} onPress={handleAccept} activeOpacity={0.8}>
+                {isVideo ? <Video size={28} color={COLORS.white} /> : <Phone size={28} color={COLORS.white} />}
+              </TouchableOpacity>
+              <Text style={styles.actionLabel}>Accept</Text>
+            </View>
           </View>
         ) : (
-          <View style={styles.singleActionRow}>
-            <TouchableOpacity
-              style={[styles.actionBtn, styles.declineBtn]}
-              onPress={handleDecline}
-              activeOpacity={0.8}
-            >
-              <PhoneOff size={32} color="#FFFFFF" />
+          <View style={styles.actionItem}>
+            <TouchableOpacity style={[styles.actionBtn, styles.declineBtn]} onPress={handleDecline} activeOpacity={0.8}>
+              <PhoneOff size={28} color={COLORS.white} />
             </TouchableOpacity>
+            <Text style={styles.actionLabel}>Cancel</Text>
           </View>
         )}
       </View>
@@ -311,108 +311,91 @@ export default function RingingScreen() {
   );
 }
 
+const AVATAR_SIZE = 132;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#181615',
+    backgroundColor: COLORS.callBackground,
     justifyContent: 'space-between',
     paddingVertical: 36,
     paddingHorizontal: 24,
   },
   topSection: {
     alignItems: 'center',
-    marginTop: 20,
+    marginTop: 32,
   },
   statusText: {
-    fontSize: 15,
-    color: '#D6D3D1',
-    fontWeight: '600',
+    fontSize: 14,
+    color: COLORS.textMuted,
+    fontWeight: '500',
     marginBottom: 8,
-    letterSpacing: 0.5,
   },
   nameText: {
-    fontSize: 32,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    fontSize: 30,
+    fontWeight: '700',
+    color: COLORS.white,
+    letterSpacing: -0.3,
   },
   centerSection: {
     alignItems: 'center',
     justifyContent: 'center',
+    height: AVATAR_SIZE * 1.8,
   },
-  outerRing: {
-    width: 210,
-    height: 210,
-    borderRadius: 105,
-    backgroundColor: 'rgba(251, 191, 36, 0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  middleRing: {
-    width: 170,
-    height: 170,
-    borderRadius: 85,
-    backgroundColor: 'rgba(255, 107, 53, 0.15)',
-    justifyContent: 'center',
-    alignItems: 'center',
+  // Outline only: a filled translucent orange turns muddy brown on the dark background
+  pulseRing: {
+    position: 'absolute',
+    width: AVATAR_SIZE,
+    height: AVATAR_SIZE,
+    borderRadius: AVATAR_SIZE / 2,
+    borderWidth: 2,
+    borderColor: COLORS.primary,
   },
   avatar: {
-    width: 130,
-    height: 130,
-    borderRadius: 65,
-    borderWidth: 3,
-    borderColor: '#FBBF24',
+    width: AVATAR_SIZE,
+    height: AVATAR_SIZE,
+    borderRadius: AVATAR_SIZE / 2,
+  },
+  initialsAvatar: {
+    backgroundColor: COLORS.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  initialsText: {
+    fontSize: 44,
+    fontWeight: '700',
+    color: COLORS.white,
   },
   bottomSection: {
-    marginBottom: 20,
+    marginBottom: 24,
+    alignItems: 'center',
   },
   actionsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingHorizontal: 36,
+    justifyContent: 'space-between',
+    alignSelf: 'stretch',
+    paddingHorizontal: 40,
   },
-  singleActionRow: {
+  actionItem: {
     alignItems: 'center',
+    gap: 10,
   },
   actionBtn: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
   },
   declineBtn: {
-    backgroundColor: '#EF4444',
+    backgroundColor: COLORS.missedCall,
   },
   acceptBtn: {
-    backgroundColor: '#22C55E',
+    backgroundColor: COLORS.online,
   },
-  simulateBox: {
-    alignItems: 'center',
-    marginBottom: 28,
-  },
-  simulateBtn: {
-    backgroundColor: 'rgba(251, 191, 36, 0.2)',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 24,
-    borderWidth: 1.5,
-    borderColor: '#FBBF24',
-    marginBottom: 8,
-  },
-  simulateBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FBBF24',
-  },
-  simulateHint: {
-    fontSize: 11,
-    color: '#A8A29E',
-    textAlign: 'center',
-    maxWidth: 260,
+  actionLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: COLORS.textMuted,
   },
 });

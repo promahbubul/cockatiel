@@ -14,22 +14,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import {
-  Camera,
-  Bell,
-  Shield,
-  ChevronRight,
-  Info,
-  HeartHandshake,
-  LogOut,
-  Edit3,
-  X,
-  Check,
-} from 'lucide-react-native';
+import { Camera, Bell, Lock, ChevronRight, Info, CircleHelp, X, Check } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
-import { CURRENT_USER } from '../../src/constants/mockData';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/services/api';
+import { isRealPhoto, initialsOf } from '../../src/utils/avatar';
+
+const APP_VERSION = '1.0.0';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -42,10 +33,10 @@ export default function ProfileScreen() {
   const [editAbout, setEditAbout] = useState('');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
-  const displayName = user?.displayName || CURRENT_USER.name;
-  const userEmail = user?.email || CURRENT_USER.email;
-  const avatarUrl = user?.avatarUrl || CURRENT_USER.avatar;
-  const aboutText = user?.about || CURRENT_USER.about || 'Available';
+  const displayName = user?.displayName || '';
+  const userEmail = user?.email || '';
+  const avatarUrl = user?.avatarUrl || '';
+  const aboutText = user?.about || 'Available';
 
   const handleLogout = async () => {
     await logout();
@@ -116,134 +107,55 @@ export default function ProfileScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* User Info & Avatar */}
+        {/* Avatar, name, email, about */}
         <View style={styles.avatarSection}>
           <View style={styles.avatarWrapper}>
-            <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
+            {isRealPhoto(avatarUrl) ? (
+              <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
+            ) : (
+              <View style={[styles.avatarImage, styles.initialsAvatar]}>
+                <Text style={styles.initialsText}>{initialsOf(displayName)}</Text>
+              </View>
+            )}
             <TouchableOpacity
               style={styles.cameraBadge}
               onPress={handlePickAvatar}
               disabled={isUploading}
               activeOpacity={0.8}
+              accessibilityLabel="Change profile photo"
             >
               {isUploading ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={COLORS.white} />
               ) : (
-                <Camera size={18} color="#FFFFFF" />
+                <Camera size={16} color={COLORS.white} />
               )}
             </TouchableOpacity>
           </View>
           <Text style={styles.userName}>{displayName}</Text>
-          <Text style={styles.userPhone}>{userEmail}</Text>
+          <Text style={styles.userEmail}>{userEmail}</Text>
+          <Text style={styles.aboutText} numberOfLines={2}>
+            {aboutText}
+          </Text>
         </View>
 
-        {/* ABOUT Section */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionHeader}>ABOUT</Text>
-            <TouchableOpacity onPress={handleOpenEditModal} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Edit3 size={15} color={COLORS.primary} />
-            </TouchableOpacity>
-          </View>
-          <TouchableOpacity style={styles.aboutCard} activeOpacity={0.7} onPress={handleOpenEditModal}>
-            <Text style={styles.aboutText}>{aboutText}</Text>
-          </TouchableOpacity>
+        {/* Settings */}
+        <View style={styles.card}>
+          <MenuRow icon={Bell} label="Notifications" onPress={() => router.push('/settings/notifications')} />
+          <View style={styles.divider} />
+          <MenuRow icon={Lock} label="Privacy" onPress={() => router.push('/settings/privacy')} />
         </View>
 
-        {/* PREFERENCES Section */}
-        <View style={styles.section}>
-          <Text style={styles.sectionHeader}>PREFERENCES</Text>
-          <View style={styles.card}>
-            {/* Notifications */}
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => router.push('/settings/notifications')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.menuIconContainer, { backgroundColor: '#FFF2EB' }]}>
-                <Bell size={20} color={COLORS.primary} />
-              </View>
-              <View style={styles.menuTextContainer}>
-                <Text style={styles.menuTitle}>Notifications</Text>
-                <Text style={styles.menuSubtitle}>Alerts, Sounds, Badges</Text>
-              </View>
-              <ChevronRight size={18} color={COLORS.textSecondary} />
-            </TouchableOpacity>
-
-            <View style={styles.divider} />
-
-            {/* Privacy */}
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => router.push('/settings/privacy')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.menuIconContainer, { backgroundColor: '#FEF3C7' }]}>
-                <Shield size={20} color="#D97706" />
-              </View>
-              <View style={styles.menuTextContainer}>
-                <Text style={styles.menuTitle}>Privacy</Text>
-                <Text style={styles.menuSubtitle}>Last Seen, Read Receipts, Blocked</Text>
-              </View>
-              <ChevronRight size={18} color={COLORS.textSecondary} />
-            </TouchableOpacity>
-          </View>
+        <View style={styles.card}>
+          <MenuRow icon={CircleHelp} label="Help & Support" onPress={() => router.push('/support')} />
+          <View style={styles.divider} />
+          <MenuRow icon={Info} label="About Cockatiel" onPress={() => router.push('/about')} />
         </View>
 
-        {/* APP INFO & SUPPORT */}
-        <View style={styles.section}>
-          <Text style={styles.sectionHeader}>MORE</Text>
-          <View style={styles.card}>
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => router.push('/about')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.menuIconContainer, { backgroundColor: '#FEF3C7' }]}>
-                <Info size={20} color={COLORS.primary} />
-              </View>
-              <View style={styles.menuTextContainer}>
-                <Text style={styles.menuTitle}>About Cockatiel</Text>
-                <Text style={styles.menuSubtitle}>Version 1.0.0 • Lutino Edition</Text>
-              </View>
-              <ChevronRight size={18} color={COLORS.textSecondary} />
-            </TouchableOpacity>
+        <TouchableOpacity style={[styles.card, styles.logoutRow]} onPress={handleLogout} activeOpacity={0.7}>
+          <Text style={styles.logoutText}>Log Out</Text>
+        </TouchableOpacity>
 
-            <View style={styles.divider} />
-
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => router.push('/support')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.menuIconContainer, { backgroundColor: '#DCFCE7' }]}>
-                <HeartHandshake size={20} color="#16A34A" />
-              </View>
-              <View style={styles.menuTextContainer}>
-                <Text style={styles.menuTitle}>Help & Support</Text>
-                <Text style={styles.menuSubtitle}>FAQs, Feedback, Bug Report</Text>
-              </View>
-              <ChevronRight size={18} color={COLORS.textSecondary} />
-            </TouchableOpacity>
-
-            <View style={styles.divider} />
-
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={handleLogout}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.menuIconContainer, { backgroundColor: '#FEE2E2' }]}>
-                <LogOut size={20} color="#EF4444" />
-              </View>
-              <View style={styles.menuTextContainer}>
-                <Text style={[styles.menuTitle, { color: '#EF4444' }]}>Log Out</Text>
-                <Text style={styles.menuSubtitle}>Sign out of your account</Text>
-              </View>
-              <ChevronRight size={18} color={COLORS.textSecondary} />
-            </TouchableOpacity>
-          </View>
-        </View>
+        <Text style={styles.versionText}>Cockatiel {APP_VERSION}</Text>
       </ScrollView>
 
       {/* Edit Profile Modal */}
@@ -260,7 +172,13 @@ export default function ProfileScreen() {
             {/* Avatar inside modal */}
             <View style={styles.modalAvatarBox}>
               <View style={styles.modalAvatarWrapper}>
-                <Image source={{ uri: avatarUrl }} style={styles.modalAvatarImage} />
+                {isRealPhoto(avatarUrl) ? (
+                  <Image source={{ uri: avatarUrl }} style={styles.modalAvatarImage} />
+                ) : (
+                  <View style={[styles.modalAvatarImage, styles.initialsAvatar]}>
+                    <Text style={styles.initialsText}>{initialsOf(editName || displayName)}</Text>
+                  </View>
+                )}
                 <TouchableOpacity
                   style={styles.modalCameraBadge}
                   onPress={handlePickAvatar}
@@ -334,10 +252,20 @@ export default function ProfileScreen() {
   );
 }
 
+function MenuRow({ icon: Icon, label, onPress }: { icon: typeof Bell; label: string; onPress: () => void }) {
+  return (
+    <TouchableOpacity style={styles.menuItem} onPress={onPress} activeOpacity={0.6}>
+      <Icon size={20} color={COLORS.textSecondary} style={styles.menuIcon} />
+      <Text style={styles.menuTitle}>{label}</Text>
+      <ChevronRight size={18} color={COLORS.textMuted} />
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: COLORS.background, // Feather Ivory #FAF9F6
+    backgroundColor: COLORS.surface,
   },
   content: {
     paddingBottom: 40,
@@ -351,123 +279,114 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   title: {
-    fontSize: 32,
-    fontWeight: '800',
+    fontSize: 28,
+    fontWeight: '700',
     color: COLORS.text,
     letterSpacing: -0.5,
   },
   editButtonText: {
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '600',
     color: COLORS.primary,
   },
   avatarSection: {
     alignItems: 'center',
-    marginVertical: 12,
+    paddingHorizontal: 24,
+    marginTop: 4,
+    marginBottom: 28,
   },
   avatarWrapper: {
     position: 'relative',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   avatarImage: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
-    borderWidth: 3.5,
-    borderColor: COLORS.accentGold,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
   },
-  cameraBadge: {
-    position: 'absolute',
-    bottom: 2,
-    right: 2,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  initialsAvatar: {
     backgroundColor: COLORS.primary,
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
-    elevation: 3,
+  },
+  initialsText: {
+    fontSize: 32,
+    fontWeight: '700',
+    color: COLORS.white,
+  },
+  cameraBadge: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.text,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: COLORS.white,
   },
   userName: {
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: '700',
     color: COLORS.text,
-    marginBottom: 4,
   },
-  userPhone: {
+  userEmail: {
+    marginTop: 2,
     fontSize: 14,
     color: COLORS.textSecondary,
-    fontWeight: '500',
-  },
-  section: {
-    marginTop: 20,
-    paddingHorizontal: 20,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-    paddingHorizontal: 4,
-  },
-  sectionHeader: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.textSecondary,
-    letterSpacing: 0.8,
-  },
-  aboutCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
   },
   aboutText: {
+    marginTop: 10,
     fontSize: 14,
-    lineHeight: 22,
+    lineHeight: 20,
     color: COLORS.text,
-    fontWeight: '500',
+    textAlign: 'center',
   },
   card: {
     backgroundColor: COLORS.card,
-    borderRadius: 16,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
+    marginHorizontal: 16,
+    marginBottom: 16,
     overflow: 'hidden',
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
+    paddingHorizontal: 16,
+    height: 52,
   },
-  menuIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
+  menuIcon: {
     marginRight: 14,
   },
-  menuTextContainer: {
-    flex: 1,
-  },
   menuTitle: {
+    flex: 1,
     fontSize: 15,
-    fontWeight: '700',
     color: COLORS.text,
-    marginBottom: 2,
-  },
-  menuSubtitle: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
   },
   divider: {
     height: 1,
-    backgroundColor: COLORS.border,
-    marginLeft: 68,
+    backgroundColor: COLORS.divider,
+    marginLeft: 50,
+  },
+  logoutRow: {
+    height: 52,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  logoutText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.missedCall,
+  },
+  versionText: {
+    textAlign: 'center',
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginTop: 4,
   },
 
   // Modal styles

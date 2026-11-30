@@ -4,9 +4,15 @@ import { Tabs, Redirect } from 'expo-router';
 import { MessageCircle, Users, Phone, User as UserIcon } from 'lucide-react-native';
 import { COLORS } from '../../src/constants/theme';
 import { useAuth } from '../../src/context/AuthContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+// Each tab item has 5px padding top/bottom + a 28px icon area + a 14px label = 52px.
+// The default 49px bar left the label only ~10px, which clipped it.
+const TAB_BAR_CONTENT_HEIGHT = 56;
 
 export default function TabLayout() {
   const { user, isLoading } = useAuth();
+  const insets = useSafeAreaInsets();
 
   if (isLoading) {
     return (
@@ -28,16 +34,18 @@ export default function TabLayout() {
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.textSecondary,
         tabBarStyle: {
-          backgroundColor: '#FFFFFF',
+          backgroundColor: COLORS.white,
           borderTopColor: COLORS.border,
           borderTopWidth: 1,
-          height: 64,
-          paddingBottom: 8,
-          paddingTop: 8,
+          // Include the home-indicator area on phones that have one
+          height: TAB_BAR_CONTENT_HEIGHT + insets.bottom,
+          paddingTop: 0,
+          paddingBottom: insets.bottom,
         },
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: '600',
+          lineHeight: 14, // without it the label box is shorter than the text and clips it
+          fontWeight: '500',
         },
       }}
     >
@@ -47,7 +55,6 @@ export default function TabLayout() {
           title: 'Chats',
           tabBarIcon: ({ color, focused }) => (
             <View style={styles.iconContainer}>
-              {focused && <View style={styles.activeBar} />}
               <MessageCircle size={24} color={color} fill={focused ? color : 'none'} />
             </View>
           ),
@@ -59,7 +66,6 @@ export default function TabLayout() {
           title: 'Contacts',
           tabBarIcon: ({ color, focused }) => (
             <View style={styles.iconContainer}>
-              {focused && <View style={styles.activeBar} />}
               <Users size={24} color={color} />
             </View>
           ),
@@ -71,7 +77,6 @@ export default function TabLayout() {
           title: 'Calls',
           tabBarIcon: ({ color, focused }) => (
             <View style={styles.iconContainer}>
-              {focused && <View style={styles.activeBar} />}
               <Phone size={24} color={color} />
             </View>
           ),
@@ -83,7 +88,6 @@ export default function TabLayout() {
           title: 'Profile',
           tabBarIcon: ({ color, focused }) => (
             <View style={styles.iconContainer}>
-              {focused && <View style={styles.activeBar} />}
               <UserIcon size={24} color={color} />
             </View>
           ),
@@ -96,17 +100,7 @@ export default function TabLayout() {
 const styles = StyleSheet.create({
   iconContainer: {
     alignItems: 'center',
-    position: 'relative',
-    height: 32,
     justifyContent: 'center',
-  },
-  activeBar: {
-    position: 'absolute',
-    top: -8,
-    width: 24,
-    height: 3.5,
-    backgroundColor: COLORS.accentGold,
-    borderRadius: 2,
   },
   loadingContainer: {
     flex: 1,
