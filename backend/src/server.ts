@@ -35,7 +35,7 @@ server.setErrorHandler((error: any, request, reply) => {
 async function main() {
   try {
     if (env.devMode) {
-      console.warn('⚠️  DEV_MODE is enabled: OTP codes are printed to the console and demo logins are allowed.');
+      console.warn('⚠️  DEV_MODE is enabled: verification and reset codes are printed to the console and auth rate limits are relaxed.');
     }
 
     await connectDatabase();

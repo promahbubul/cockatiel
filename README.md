@@ -1,76 +1,78 @@
-# 🦜 Cockatiel
+<p align="center">
+  <img src="frontend/assets/images/logo.png" alt="Cockatiel logo" width="120" />
+</p>
 
-A modern, high-performance real-time messaging and voice/video calling mobile application built with **React Native (Expo SDK 58 + React 19 + New Architecture)** and **Node.js (Fastify + Mongoose 8 + Socket.IO)**.
+<h1 align="center">Cockatiel</h1>
+<p align="center"><b>Chat and call your flock.</b></p>
 
-## 📁 Project Structure
+Cockatiel is a real-time messaging and voice/video calling app for Android, iOS and the web.
+The client is built with **React Native (Expo SDK 58)** and the server with **Node.js (Fastify + Socket.IO + MongoDB)**.
+
+## Features
+
+- **Accounts:** email sign-up with a 6-digit verification code, login, forgot/reset password, profile setup.
+- **Chats:** one-to-one and group chats, replies, reactions, pinned messages, delete for me / everyone, typing indicator.
+- **Message ticks:** sent ✓, delivered ✓✓, seen ✓✓ (blue), like WhatsApp. Read receipts can be turned off.
+- **Media:** photos, videos, documents and voice notes (live waveform while recording, real waveform on playback), stored on Cloudinary.
+- **Calls:** voice and video calls through Agora. The caller sees *Calling…* until the other phone is online, then *Ringing…*. Calls are logged in the chat and in the Calls tab.
+- **Stories** visible only to people you chat with.
+- **Presence & privacy:** online / last seen with an Everyone / Contacts / Nobody setting.
+- **Sounds & notifications:** ringtone, ringback, message sounds and push notifications (Expo Push), respecting the in-app Sound and Vibrate settings.
+
+## Project structure
 
 ```
 cockatiel/
-├── frontend/             # React Native (Expo SDK 58, React 19, RN 0.88) mobile app
-├── backend/              # Node.js + Fastify + Mongoose 8 + Socket.IO server
-├── resources/            # Design mockups, UI screenshots, and specifications
-├── PLANNING.md           # Master architecture and technical planning document
-└── README.md             # Project overview
+├── frontend/      # Expo app (Android, iOS, web)
+├── backend/       # Fastify + Socket.IO + Mongoose API server
+├── resources/     # Original design mockups
+├── PLANNING.md    # Architecture: data model, API, socket events, roadmap
+└── README.md
 ```
 
-## 🚀 Cutting-Edge Technology Stack
+More detail: [frontend/README.md](frontend/README.md) · [backend/README.md](backend/README.md) · [PLANNING.md](PLANNING.md)
 
-- **Frontend:**
-  - React Native **0.88.1** with **Expo SDK 58**
-  - **React 19**
-  - Expo Router v58 (Typed file-based navigation)
-  - TypeScript 5 (Strict Mode)
-  - Lucide React Native Icons
-  - Agora for audio/video calls: `react-native-agora` on Android/iOS (development build), `agora-rtc-sdk-ng` on web
-- **Backend:**
-  - Node.js LTS (ES Modules)
-  - **Fastify** (2-3x faster than Express with async-first architecture)
-  - **MongoDB Atlas + Mongoose 8** (Type-safe schemas and documents)
-  - **Socket.IO v4** (Pure WebSocket transport for real-time messaging & presence)
-  - **Zod** (Runtime validation & type safety)
-  - **Cloudinary** (Media CDN for chat photos & avatars)
-  - **Agora** token server (`agora-access-token`) for voice & video calling
-  - **Nodemailer** (SMTP) for verification and password-reset emails
+## Tech stack
 
-## 📖 Master Architecture & Roadmap
+| | |
+|---|---|
+| **App** | Expo SDK 58, React Native 0.88, React 19, Expo Router, TypeScript, lucide-react-native, expo-av, expo-notifications |
+| **Calls** | `react-native-agora` (Android/iOS, needs a development build) · `agora-rtc-sdk-ng` (web) |
+| **Server** | Node.js 22, Fastify 5, Socket.IO 4, Mongoose 8, Zod, JWT, bcrypt, rate limiting |
+| **Services** | MongoDB Atlas, Cloudinary (media), Agora (calls), SMTP (email), Expo Push |
 
-For complete database schemas, real-time WebSocket contracts, UI mappings, and step-by-step roadmap, read [PLANNING.md](PLANNING.md).
+## Quick start (local)
 
-## 🛠️ Local Setup
-
-### Backend
+**1. Backend**
 ```bash
 cd backend
 npm install
-cp .env.example .env   # then fill in the values
-npm run seed           # optional: wipes the DB and creates demo users (password: password123)
-npm run dev
+cp .env.example .env   # fill in JWT_SECRET, Cloudinary and Agora keys
+npm run seed           # optional: wipes the DB and adds demo users (password: password123)
+npm run dev            # http://localhost:5000
 ```
 
-- `JWT_SECRET`, Cloudinary and Agora keys are **required**; the server refuses to start without them.
-- `DEV_MODE=true` prints verification/reset codes to the backend console, so you can test without SMTP. Never enable it on a public server.
-- Configure `SMTP_*` to send real emails (e.g. Gmail with an App Password).
-
-### Frontend
+**2. App**
 ```bash
 cd frontend
 npm install --legacy-peer-deps
-npx expo start
+npm run web            # browser
+npm run start:go       # Expo Go on a phone (everything except calls)
 ```
 
-To use the app on a real phone, create `frontend/.env` with your computer's LAN IP:
+To use a phone on the same Wi-Fi, create `frontend/.env`:
 ```
-EXPO_PUBLIC_SERVER_URL=http://192.168.0.105:5000
+EXPO_PUBLIC_SERVER_URL=http://<your-computer-LAN-IP>:5000
 ```
-Without it, the app uses `localhost` (web / iOS simulator) or `10.0.2.2` (Android emulator).
 
-### Voice & video calls on a phone (development build)
-Calls on Android/iOS use the native Agora SDK (`react-native-agora`), which **does not run in Expo Go**.
-Build and install the Cockatiel development build once (needs Android Studio / Xcode):
-```bash
-cd frontend
-npm run android     # = npx expo run:android (builds, installs and starts the app)
-npm run ios         # = npx expo run:ios (macOS only)
-```
-After that, `npm start` serves JavaScript changes to the installed app — no rebuild needed unless native dependencies change.
-Expo Go still works for everything except calls (`npm run start:go`); web calls use the Agora Web SDK.
+Calls on a phone need the native Agora SDK, which does not run in Expo Go. See [frontend/README.md](frontend/README.md#development-build-calls-on-a-phone).
+
+## Deployment
+
+- **Server:** runs on any Node.js 22 host (currently Hostinger) with MongoDB Atlas. There is no migration step: Mongoose creates collections and indexes on first use. See [backend/README.md](backend/README.md#deploying).
+- **Android APK:** see [frontend/README.md](frontend/README.md#building-an-android-apk).
+
+## Security notes
+
+- Never commit `.env` files. Keys belong in the hosting provider's environment settings.
+- `DEV_MODE=true` prints verification codes to the console. It must be **off** in production.
