@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { View, Text, StyleSheet, TextInput } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Lock, CheckCircle2 } from 'lucide-react-native';
@@ -7,8 +7,8 @@ import { COLORS } from '../../src/constants/theme';
 import { useAuth } from '../../src/context/AuthContext';
 import { AuthLayout } from '../../src/components/auth/AuthLayout';
 import { AuthInput, AuthError, AuthButton, AuthLink, AuthFooterText } from '../../src/components/auth/AuthFields';
-
-const CODE_LENGTH = 6;
+import { OtpInput, OtpInputHandle, OTP_LENGTH } from '../../src/components/auth/OtpInput';
+import { useResendCountdown } from '../../src/components/auth/useResendCountdown';
 
 export default function ResetPasswordScreen() {
   const router = useRouter();
@@ -16,35 +16,19 @@ export default function ResetPasswordScreen() {
   const userEmail = String(email || '').trim();
   const { resetPassword, forgotPassword } = useAuth();
 
-  const [code, setCode] = useState<string[]>(Array(CODE_LENGTH).fill(''));
+  const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [resendStatus, setResendStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [notice, setNotice] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
-  const inputRefs = useRef<any[]>([]);
+  const otpRef = useRef<OtpInputHandle>(null);
+  const resend = useResendCountdown();
 
   const clearError = () => errorMessage && setErrorMessage('');
 
-  const handleDigitChange = (text: string, index: number) => {
-    clearError();
-    const digit = text.replace(/\D/g, '').slice(-1);
-    const next = [...code];
-    next[index] = digit;
-    setCode(next);
-    if (digit && index < CODE_LENGTH - 1) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleKeyPress = (e: any, index: number) => {
-    if (e.nativeEvent.key === 'Backspace' && !code[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-  };
-
-  const isCodeComplete = code.every((digit) => digit.length > 0);
+  const isCodeComplete = code.length === OTP_LENGTH;
 
   const handleReset = async () => {
     if (!isCodeComplete) {
@@ -62,7 +46,7 @@ export default function ResetPasswordScreen() {
 
     setErrorMessage('');
     setLoading(true);
-    const result = await resetPassword(userEmail, code.join(''), newPassword);
+    const result = await resetPassword(userEmail, code, newPassword);
     setLoading(false);
 
     if (result.success) {
@@ -70,18 +54,21 @@ export default function ResetPasswordScreen() {
       setTimeout(() => router.replace('/auth/login'), 2000);
     } else {
       setErrorMessage(result.error || 'Failed to reset password');
+      // A wrong or expired code: clear it so a fresh one can be entered
+      if (/code/i.test(result.error || '')) otpRef.current?.reject();
     }
   };
 
   const handleResend = async () => {
-    setResendStatus('sending');
+    if (!resend.canResend) return;
+    resend.start();
     const result = await forgotPassword(userEmail);
     if (result.success) {
-      setResendStatus('sent');
-      setCode(Array(CODE_LENGTH).fill(''));
-      inputRefs.current[0]?.focus();
+      setNotice('A new code is on its way.');
+      setCode('');
+      otpRef.current?.focus();
     } else {
-      setResendStatus('idle');
+      resend.reset();
       setErrorMessage(result.error || 'Could not resend the code');
     }
   };
@@ -109,37 +96,26 @@ export default function ResetPasswordScreen() {
         </>
       }
       footer={
-        resendStatus === 'sent' ? (
-          <AuthFooterText>A new code has been sent.</AuthFooterText>
-        ) : (
-          <>
-            <AuthFooterText>Didn't get a code? </AuthFooterText>
-            <AuthLink
-              label={resendStatus === 'sending' ? 'Sending…' : 'Resend'}
-              bold
-              onPress={() => resendStatus === 'idle' && handleResend()}
-            />
-          </>
-        )
+        <>
+          <AuthFooterText>Didn't get the code? </AuthFooterText>
+          {resend.canResend ? (
+            <AuthLink label="Resend" bold onPress={handleResend} />
+          ) : (
+            <AuthFooterText>Resend in {resend.secondsLeft}s</AuthFooterText>
+          )}
+        </>
       }
     >
-      <View style={styles.otpRow}>
-        {code.map((digit, index) => (
-          <TextInput
-            key={index}
-            ref={(ref) => {
-              inputRefs.current[index] = ref;
-            }}
-            style={[styles.otpBox, digit ? styles.otpBoxFilled : null, errorMessage ? styles.otpBoxError : null]}
-            keyboardType="number-pad"
-            maxLength={1}
-            value={digit}
-            onChangeText={(text) => handleDigitChange(text, index)}
-            onKeyPress={(e) => handleKeyPress(e, index)}
-            autoFocus={index === 0}
-          />
-        ))}
-      </View>
+      <OtpInput
+        ref={otpRef}
+        value={code}
+        onChange={(next) => {
+          setCode(next);
+          clearError();
+        }}
+        hasError={!!errorMessage && /code/i.test(errorMessage)}
+        disabled={loading}
+      />
 
       <AuthInput
         label="New Password"
@@ -166,6 +142,7 @@ export default function ResetPasswordScreen() {
       />
 
       <AuthError message={errorMessage} />
+      {notice ? <Text style={styles.notice}>{notice}</Text> : null}
 
       <AuthButton label="Update Password" onPress={handleReset} loading={loading} disabled={!canSubmit} />
     </AuthLayout>
@@ -177,32 +154,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.text,
   },
-  otpRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  otpBox: {
-    flex: 1,
-    maxWidth: 52,
-    height: 54,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+  notice: {
+    fontSize: 13,
+    color: COLORS.online,
     textAlign: 'center',
-    fontSize: 20,
-    fontWeight: '700',
-    color: COLORS.text,
-    // Web: drop the browser's default black focus ring
-    outlineStyle: 'none',
-  } as any,
-  otpBoxFilled: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLight,
-  },
-  otpBoxError: {
-    borderColor: COLORS.missedCall,
+    fontWeight: '500',
   },
   successSafeArea: {
     flex: 1,

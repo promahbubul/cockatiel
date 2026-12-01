@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   Platform,
   ScrollView,
   Image,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -29,6 +30,7 @@ interface AuthLayoutProps {
 /** Shared frame for the auth screens: back button, centered logo + title, form, optional footer. */
 export function AuthLayout({ title, caption, children, footer, showBack = true }: AuthLayoutProps) {
   const router = useRouter();
+  const keyboardOpen = useKeyboardOpen();
 
   const goBack = () => {
     if (router.canGoBack()) {
@@ -42,7 +44,7 @@ export function AuthLayout({ title, caption, children, footer, showBack = true }
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -72,10 +74,25 @@ export function AuthLayout({ title, caption, children, footer, showBack = true }
           </View>
         </ScrollView>
 
-        {footer ? <View style={styles.footer}>{footer}</View> : null}
+        {/* Hidden while typing so the form and its button have room above the keyboard */}
+        {footer && !keyboardOpen ? <View style={styles.footer}>{footer}</View> : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
+}
+
+function useKeyboardOpen() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setOpen(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return open;
 }
 
 const styles = StyleSheet.create({

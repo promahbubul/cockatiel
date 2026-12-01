@@ -1082,7 +1082,7 @@ export default function ConversationScreen() {
       {/* Messages */}
       <KeyboardAvoidingView
         style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
       >
         <FlatList
@@ -1420,7 +1420,7 @@ export default function ConversationScreen() {
       {/* Forward Message Modal */}
       <Modal visible={isForwardModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           style={styles.forwardOverlay}
         >
           <View style={styles.forwardContainer}>
