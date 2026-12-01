@@ -1,6 +1,6 @@
 /**
- * Cockatiel Email & OTP Service
- * Handles transactional emails with branded HTML templates and safe dev fallbacks.
+ * Cockatiel transactional emails (verification and password-reset codes).
+ * Sends over SMTP; without SMTP the email is printed to the console in DEV_MODE only.
  */
 
 import nodemailer, { Transporter } from 'nodemailer';
@@ -12,6 +12,8 @@ interface EmailOptions {
   html: string;
   text: string;
 }
+
+const CODE_TTL_MINUTES = 15;
 
 export class EmailService {
   private transporter: Transporter | null = null;
@@ -30,22 +32,16 @@ export class EmailService {
     }
   }
 
-  /**
-   * Sends via SMTP when configured. Without SMTP, the email is printed to the console only in DEV_MODE.
-   */
   async sendMail(options: EmailOptions): Promise<{ success: boolean; simulated?: boolean }> {
     const { to, subject, text, html } = options;
 
     if (!this.transporter) {
       if (env.devMode) {
-        console.log(`
-================== 🦜 COCKATIEL EMAIL (DEV_MODE) ==================`);
+        console.log(`\n================== COCKATIEL EMAIL (DEV_MODE) ==================`);
         console.log(`To: ${to}`);
         console.log(`Subject: ${subject}`);
-        console.log(`Body:
-${text}`);
-        console.log(`=================================================================
-`);
+        console.log(`Body:\n${text}`);
+        console.log(`=================================================================\n`);
         return { success: true, simulated: true };
       }
       return { success: false };
@@ -66,76 +62,124 @@ ${text}`);
     }
   }
 
-  /**
-   * Send Account Verification OTP
-   */
-  async sendVerificationEmail(
-    toEmail: string,
-    code: string,
-    displayName: string = 'User'
-  ): Promise<{ success: boolean }> {
-    const subject = 'Welcome to Cockatiel - verify your email';
-    const text = `Hi ${displayName},\n\nWelcome to Cockatiel! Your email verification code is: ${code}\n\nThis code will expire in 15 minutes. If you did not create a Cockatiel account, please ignore this email.\n\nHappy chirping!\nThe Cockatiel Team`;
-
-    const html = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background-color: #FAF9F6; padding: 32px 24px; border-radius: 16px;">
-        <div style="text-align: center; margin-bottom: 24px;">
-          <h1 style="color: #F97316; margin: 0; font-size: 28px; font-weight: 800;">Cockatiel 🦜</h1>
-          <p style="color: #64748B; font-size: 14px; margin-top: 4px;">Real-Time Messaging & Calling</p>
-        </div>
-        <div style="background-color: #FFFFFF; border-radius: 12px; padding: 28px 20px; border: 1px solid #E2E8F0; text-align: center;">
-          <h2 style="color: #0F172A; font-size: 20px; margin-top: 0;">Welcome, ${escapeHtml(displayName)}!</h2>
-          <p style="color: #475569; font-size: 15px; line-height: 1.5;">Please use the 6-digit verification code below to verify your email address and activate your Cockatiel account.</p>
-          <div style="display: inline-block; background-color: #FFF2EB; border: 2px dashed #F97316; border-radius: 12px; padding: 14px 28px; margin: 20px 0;">
-            <span style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #EA580C; font-family: monospace;">${code}</span>
-          </div>
-          <p style="color: #94A3B8; font-size: 13px; margin-bottom: 0;">⏳ This code is valid for <strong>15 minutes</strong>. Do not share this code with anyone.</p>
-        </div>
-        <div style="text-align: center; margin-top: 24px; color: #94A3B8; font-size: 12px;">
-          <p style="margin: 0;">Cockatiel App • Instant messaging for everyone</p>
-        </div>
-      </div>
-    `;
-
-    return this.sendMail({ to: toEmail, subject, html, text });
+  async sendVerificationEmail(toEmail: string, code: string, displayName: string = 'there'): Promise<{ success: boolean }> {
+    return this.sendMail({
+      to: toEmail,
+      // The code in the subject shows up in the notification, and lets keyboards offer it as a suggestion
+      subject: `${code} is your Cockatiel verification code`,
+      ...renderCodeEmail({
+        heading: 'Verify your email',
+        name: displayName,
+        intro: 'Enter this code in the Cockatiel app to finish creating your account.',
+        code,
+        ignoreNote: "If you didn't create a Cockatiel account, you can ignore this email.",
+      }),
+    });
   }
 
-  /**
-   * Send Password Reset Code
-   */
-  async sendPasswordResetEmail(
-    toEmail: string,
-    code: string,
-    displayName: string = 'User'
-  ): Promise<{ success: boolean }> {
-    const subject = 'Cockatiel password reset code';
-    const text = `Hi ${displayName},\n\nWe received a request to reset your Cockatiel password.\n\nYour 6-digit reset code is: ${code}\n\nThis code will expire in 15 minutes. If you did not request a password reset, please ignore this email and your password will remain unchanged.\n\nThe Cockatiel Team`;
-
-    const html = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background-color: #FAF9F6; padding: 32px 24px; border-radius: 16px;">
-        <div style="text-align: center; margin-bottom: 24px;">
-          <h1 style="color: #F97316; margin: 0; font-size: 28px; font-weight: 800;">Cockatiel 🦜</h1>
-          <p style="color: #64748B; font-size: 14px; margin-top: 4px;">Account Security & Recovery</p>
-        </div>
-        <div style="background-color: #FFFFFF; border-radius: 12px; padding: 28px 20px; border: 1px solid #E2E8F0; text-align: center;">
-          <h2 style="color: #0F172A; font-size: 20px; margin-top: 0;">Reset Your Password 🔑</h2>
-          <p style="color: #475569; font-size: 15px; line-height: 1.5;">We received a request to reset your password. Use the verification code below to set a new password:</p>
-          <div style="display: inline-block; background-color: #FEF3C7; border: 2px dashed #D97706; border-radius: 12px; padding: 14px 28px; margin: 20px 0;">
-            <span style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #B45309; font-family: monospace;">${code}</span>
-          </div>
-          <p style="color: #94A3B8; font-size: 13px; margin-bottom: 0;">⏳ This code expires in <strong>15 minutes</strong>. If you did not request this, you can safely ignore this email.</p>
-        </div>
-        <div style="text-align: center; margin-top: 24px; color: #94A3B8; font-size: 12px;">
-          <p style="margin: 0;">Cockatiel App • Instant messaging for everyone</p>
-        </div>
-      </div>
-    `;
-
-    return this.sendMail({ to: toEmail, subject, html, text });
+  async sendPasswordResetEmail(toEmail: string, code: string, displayName: string = 'there'): Promise<{ success: boolean }> {
+    return this.sendMail({
+      to: toEmail,
+      subject: `${code} is your Cockatiel password reset code`,
+      ...renderCodeEmail({
+        heading: 'Reset your password',
+        name: displayName,
+        intro: 'Enter this code in the Cockatiel app to choose a new password.',
+        code,
+        ignoreNote: "If you didn't ask to reset your password, you can ignore this email. Your password won't change.",
+      }),
+    });
   }
 }
 
 export const emailService = new EmailService();
+
+interface CodeEmail {
+  heading: string;
+  name: string;
+  intro: string;
+  code: string;
+  ignoreNote: string;
+}
+
+/**
+ * One layout for every code email. Table-based with inline styles so it renders the same in
+ * Gmail, Outlook, Apple Mail and phone mail apps. The code is a single run of digits (spacing
+ * comes from letter-spacing), so copying it gives exactly "123456".
+ */
+function renderCodeEmail({ heading, name, intro, code, ignoreNote }: CodeEmail): { html: string; text: string } {
+  const logoUrl = `${env.publicUrl}/email/logo.png`;
+  const safeName = escapeHtml(name || 'there');
+  const font = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>${escapeHtml(heading)}</title>
+</head>
+<body style="margin:0; padding:0; background-color:#F8FAFC;">
+<div style="display:none; max-height:0; overflow:hidden; opacity:0; color:transparent;">Your code is ${code}. It expires in ${CODE_TTL_MINUTES} minutes.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F8FAFC;">
+  <tr>
+    <td align="center" style="padding:32px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;">
+        <tr>
+          <td align="center" style="padding-bottom:20px;">
+            <img src="${logoUrl}" width="56" height="56" alt="Cockatiel" style="display:block; border:0; outline:none; width:56px; height:56px;">
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#FFFFFF; border:1px solid #E2E8F0; border-radius:16px; padding:32px 28px; font-family:${font};">
+            <h1 style="margin:0 0 16px; font-size:22px; line-height:28px; font-weight:700; color:#0F172A;">${escapeHtml(heading)}</h1>
+            <p style="margin:0 0 8px; font-size:15px; line-height:22px; color:#334155;">Hi ${safeName},</p>
+            <p style="margin:0 0 24px; font-size:15px; line-height:22px; color:#334155;">${escapeHtml(intro)}</p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td align="center" style="background-color:#FFF7ED; border:1px solid #FED7AA; border-radius:12px; padding:18px 12px;">
+                  <span style="font-family:'SF Mono', Menlo, Consolas, 'Courier New', monospace; font-size:34px; line-height:40px; font-weight:700; letter-spacing:10px; padding-left:10px; color:#0F172A;">${code}</span>
+                </td>
+              </tr>
+            </table>
+            <p style="margin:16px 0 0; font-size:13px; line-height:20px; color:#64748B; text-align:center;">This code expires in ${CODE_TTL_MINUTES} minutes. Never share it with anyone.</p>
+            <hr style="border:none; border-top:1px solid #E2E8F0; margin:28px 0 20px;">
+            <p style="margin:0; font-size:13px; line-height:20px; color:#64748B;">${escapeHtml(ignoreNote)}</p>
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding:20px 12px 0; font-family:${font}; font-size:12px; line-height:18px; color:#94A3B8;">
+            <strong style="color:#EA580C;">Cockatiel</strong> &middot; Chat and call your flock.<br>
+            This is an automated message, please don't reply.
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>`;
+
+  const text = [
+    `${heading}`,
+    '',
+    `Hi ${name || 'there'},`,
+    '',
+    intro,
+    '',
+    `Your code: ${code}`,
+    '',
+    `This code expires in ${CODE_TTL_MINUTES} minutes. Never share it with anyone.`,
+    '',
+    ignoreNote,
+    '',
+    '— Cockatiel · Chat and call your flock.',
+  ].join('\n');
+
+  return { html, text };
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));

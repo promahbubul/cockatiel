@@ -21,9 +21,11 @@ if (jwtSecret.length < 32) {
 }
 
 export const env = {
-  /** Enables developer conveniences: OTP codes are printed to the console and demo logins are allowed. Never enable in production. */
+  /** Enables developer conveniences: verification codes are printed to the console and auth rate limits are relaxed. Never enable in production. */
   devMode: process.env.DEV_MODE === 'true',
   port: Number(process.env.PORT) || 5000,
+  /** Public address of this server; emails load the logo from here, so it must be reachable from the internet. */
+  publicUrl: (optional('PUBLIC_URL') || 'https://cockatiel.mahbubsoft.com').replace(/\/+$/, ''),
   mongoUri: optional('MONGODB_URI') || 'mongodb://localhost:27017/cockatiel',
   jwtSecret,
   jwtExpiresIn: optional('JWT_EXPIRES_IN') || '30d',

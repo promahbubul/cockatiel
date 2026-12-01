@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
@@ -13,6 +14,9 @@ import { chatRoutes } from './routes/chat.routes.js';
 import { messageRoutes } from './routes/message.routes.js';
 import { callRoutes } from './routes/call.routes.js';
 import { storyRoutes } from './routes/story.routes.js';
+
+// Logo shown at the top of verification / reset emails (works from both src/ and dist/)
+const EMAIL_LOGO = readFileSync(new URL('../assets/email-logo.png', import.meta.url));
 
 const server = Fastify({
   logger: {
@@ -64,6 +68,10 @@ async function main() {
       service: 'Cockatiel API Backend',
       timestamp: new Date().toISOString(),
     }));
+
+    server.get('/email/logo.png', async (_request, reply) =>
+      reply.header('Content-Type', 'image/png').header('Cache-Control', 'public, max-age=604800').send(EMAIL_LOGO)
+    );
 
     await server.register(authRoutes, { prefix: '/api/auth' });
     await server.register(userRoutes, { prefix: '/api/users' });
