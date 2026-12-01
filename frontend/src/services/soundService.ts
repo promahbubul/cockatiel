@@ -4,7 +4,7 @@
  * Sounds come from Mixkit (free license) — see assets/sounds/README.md.
  */
 import { Platform, Vibration } from 'react-native';
-import { Audio } from 'expo-av';
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 
 const SOURCES = {
   ringtone: require('../../assets/sounds/ringtone.mp3'),
@@ -24,10 +24,18 @@ export type SoundName = keyof typeof SOURCES;
 const RING_PATTERN = [0, 800, 1200];
 const NOTIFY_PATTERN = [0, 60, 80, 60];
 
+/** Releases a player without ever throwing (it may already be released). */
+function release(player: AudioPlayer) {
+  try {
+    player.pause();
+    player.remove();
+  } catch {}
+}
+
 class SoundService {
   private soundsEnabled = true;
   private vibrationEnabled = true;
-  private loop: Audio.Sound | null = null;
+  private loop: AudioPlayer | null = null;
   private loopName: SoundName | null = null;
   /** The conversation currently on screen, so we don't play a notification for it. */
   private activeChatId: string | null = null;
@@ -51,12 +59,14 @@ class SoundService {
   async play(name: SoundName) {
     if (!this.soundsEnabled) return;
     try {
-      const { sound } = await Audio.Sound.createAsync(SOURCES[name], { shouldPlay: true, volume: 1 });
-      sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.isLoaded && status.didJustFinish) {
-          sound.unloadAsync().catch(() => {});
+      const player = createAudioPlayer(SOURCES[name]);
+      const sub = player.addListener('playbackStatusUpdate', (status) => {
+        if (status.didJustFinish) {
+          sub.remove();
+          release(player);
         }
       });
+      player.play();
     } catch (err) {
       console.warn(`[Sound] Could not play ${name}:`, err);
     }
@@ -68,16 +78,15 @@ class SoundService {
     if (name === 'ringtone') this.vibrate('ring');
     if (!this.soundsEnabled) return;
     try {
-      // Ring even when the iPhone is on silent, like a phone call
-      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, allowsRecordingIOS: false }).catch(() => {});
       this.loopName = name;
-      const { sound } = await Audio.Sound.createAsync(SOURCES[name], { shouldPlay: true, isLooping: true });
-      // stopLoop() may have been called while the sound was loading
-      if (this.loopName !== name) {
-        await sound.unloadAsync().catch(() => {});
-        return;
-      }
-      this.loop = sound;
+      // Ring even when the iPhone is on silent, like a phone call
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
+      // stopLoop() may have been called while the audio mode was changing
+      if (this.loopName !== name) return;
+      const player = createAudioPlayer(SOURCES[name]);
+      player.loop = true;
+      player.play();
+      this.loop = player;
     } catch (err) {
       console.warn(`[Sound] Could not start ${name}:`, err);
     }
@@ -86,12 +95,9 @@ class SoundService {
   async stopLoop() {
     this.loopName = null;
     Vibration.cancel();
-    const sound = this.loop;
+    const player = this.loop;
     this.loop = null;
-    if (sound) {
-      await sound.stopAsync().catch(() => {});
-      await sound.unloadAsync().catch(() => {});
-    }
+    if (player) release(player);
   }
 
   vibrate(kind: 'ring' | 'notify') {

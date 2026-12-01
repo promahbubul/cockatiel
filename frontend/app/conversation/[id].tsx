@@ -18,7 +18,12 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Clipboard from 'expo-clipboard';
-import { Audio } from 'expo-av';
+import {
+  useAudioRecorder,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from 'expo-audio';
 import {
   ChevronLeft,
   Phone,
@@ -142,7 +147,9 @@ export default function ConversationScreen() {
   // Audio recording state
   const [isRecording, setIsRecording] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
-  const recordingRef = useRef<Audio.Recording | null>(null);
+  const audioRecorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
+  const recordingActiveRef = useRef(false);
+  const meterIntervalRef = useRef<any>(null);
   // Microphone levels while recording: all samples (saved with the note) + the recent ones (live bars)
   const levelSamplesRef = useRef<number[]>([]);
   const [liveLevels, setLiveLevels] = useState<number[]>([]);
@@ -339,6 +346,7 @@ export default function ConversationScreen() {
       unsubPinned?.();
       unsubUnpinned?.();
       clearInterval(recordingIntervalRef.current);
+      clearInterval(meterIntervalRef.current);
     };
   }, [chatId, user?.id]);
 
@@ -594,36 +602,32 @@ export default function ConversationScreen() {
   // Voice Note Recording Handlers
   const startRecording = async () => {
     try {
-      const permission = await Audio.requestPermissionsAsync();
+      const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
         Alert.alert('Permission Denied', 'Microphone permission is required to record voice notes');
         return;
       }
 
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
-      });
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
 
-      const recording = new Audio.Recording();
-      await recording.prepareToRecordAsync({
-        ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
-        isMeteringEnabled: true,
-      });
+      await audioRecorder.prepareToRecordAsync();
       levelSamplesRef.current = [];
       setLiveLevels([]);
-      recording.setProgressUpdateInterval(100);
-      recording.setOnRecordingStatusUpdate((status) => {
-        // Metering is available on Android/iOS; browsers don't report it
-        if (typeof status.metering === 'number') {
-          const level = meteringToLevel(status.metering);
+      audioRecorder.record();
+      recordingActiveRef.current = true;
+
+      // Sample the microphone level for the live bars and the saved waveform.
+      // Metering is available on Android/iOS; browsers don't report it.
+      clearInterval(meterIntervalRef.current);
+      meterIntervalRef.current = setInterval(() => {
+        const metering = audioRecorder.getStatus().metering;
+        if (typeof metering === 'number') {
+          const level = meteringToLevel(metering);
           levelSamplesRef.current.push(level);
           setLiveLevels((prev) => [...prev.slice(-(LIVE_BAR_COUNT - 1)), level]);
         }
-      });
-      await recording.startAsync();
+      }, 100);
 
-      recordingRef.current = recording;
       soundService.play('recordStart');
       setIsRecording(true);
       setRecordingDuration(0);
@@ -640,9 +644,11 @@ export default function ConversationScreen() {
   const cancelRecording = async () => {
     try {
       clearInterval(recordingIntervalRef.current);
-      if (recordingRef.current) {
-        await recordingRef.current.stopAndUnloadAsync();
-        recordingRef.current = null;
+      clearInterval(meterIntervalRef.current);
+      if (recordingActiveRef.current) {
+        recordingActiveRef.current = false;
+        await audioRecorder.stop();
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
       }
     } catch (err) {
       console.error('Cancel recording error:', err);
@@ -657,15 +663,18 @@ export default function ConversationScreen() {
   const stopAndSendRecording = async () => {
     try {
       clearInterval(recordingIntervalRef.current);
-      if (!recordingRef.current) return;
+      clearInterval(meterIntervalRef.current);
+      if (!recordingActiveRef.current) return;
+      recordingActiveRef.current = false;
 
-      const finalStatus = await recordingRef.current.getStatusAsync().catch(() => null);
-      await recordingRef.current.stopAndUnloadAsync();
-      const uri = recordingRef.current.getURI();
-      recordingRef.current = null;
+      const finalStatus = audioRecorder.getStatus();
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
+      // Back to playback mode so voice notes and sounds use the loudspeaker on iOS
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
       setIsRecording(false);
       const recordedDuration = recordingDuration;
-      const durationMs = Math.round((finalStatus as any)?.durationMillis || recordedDuration * 1000) || undefined;
+      const durationMs = Math.round(finalStatus?.durationMillis || recordedDuration * 1000) || undefined;
       const waveform = downsampleLevels(levelSamplesRef.current, WAVEFORM_POINTS);
       setRecordingDuration(0);
       setLiveLevels([]);

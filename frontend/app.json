@@ -41,7 +41,13 @@
           }
         }
       ],
-      "./plugins/withAbiSplits"
+      "./plugins/withAbiSplits",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Cockatiel uses the microphone for voice calls, video calls and voice notes."
+        }
+      ]
     ],
     "ios": {
       "bundleIdentifier": "app.cockatiel.mobile",

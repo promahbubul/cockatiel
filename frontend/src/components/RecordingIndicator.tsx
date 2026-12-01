@@ -4,7 +4,7 @@ import { COLORS } from '../constants/theme';
 
 export const LIVE_BAR_COUNT = 32;
 
-/** Converts expo-av metering (dBFS, -160..0) to 0..1, treating -60 dB and below as silence. */
+/** Converts recorder metering (dBFS, -160..0) to 0..1, treating -60 dB and below as silence. */
 export function meteringToLevel(db: number): number {
   return Math.max(0, Math.min(1, (db + 60) / 60));
 }

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Play, Pause } from 'lucide-react-native';
-import { Audio } from 'expo-av';
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { COLORS } from '../constants/theme';
 
 interface VoiceNotePlayerProps {
@@ -32,53 +32,56 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ audioUrl, isOu
   const [positionMs, setPositionMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
-  const soundRef = useRef<Audio.Sound | null>(null);
+  const playerRef = useRef<AudioPlayer | null>(null);
 
   useEffect(() => {
     return () => {
-      if (soundRef.current) {
-        soundRef.current.unloadAsync().catch(() => {});
+      const player = playerRef.current;
+      playerRef.current = null;
+      if (player) {
+        try {
+          player.pause();
+          player.remove();
+        } catch {}
       }
     };
   }, []);
 
   const handlePlayPause = async () => {
     try {
-      if (soundRef.current) {
+      const existing = playerRef.current;
+      if (existing) {
         if (isPlaying) {
-          await soundRef.current.pauseAsync();
+          existing.pause();
           setIsPlaying(false);
         } else {
-          await soundRef.current.playAsync();
+          existing.play();
           setIsPlaying(true);
         }
         return;
       }
 
       setIsLoading(true);
-      await Audio.setAudioModeAsync({
-        playsInSilentModeIOS: true,
-        allowsRecordingIOS: false,
-      });
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
 
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: audioUrl },
-        { shouldPlay: true, rate: playbackRate, shouldCorrectPitch: true },
-        (status) => {
-          if (status.isLoaded) {
-            setPositionMs(status.positionMillis);
-            setDurationMs(status.durationMillis || 0);
-            setIsPlaying(status.isPlaying);
-            if (status.didJustFinish && !status.isLooping) {
-              setIsPlaying(false);
-              setPositionMs(0);
-              sound.setPositionAsync(0).catch(() => {});
-            }
-          }
+      const player = createAudioPlayer({ uri: audioUrl }, { updateInterval: 200 });
+      player.addListener('playbackStatusUpdate', (status) => {
+        if (!status.isLoaded) return;
+        setIsLoading(false);
+        setPositionMs(Math.round(status.currentTime * 1000));
+        if (status.duration > 0) setDurationMs(Math.round(status.duration * 1000));
+        setIsPlaying(status.playing);
+        if (status.didJustFinish) {
+          setIsPlaying(false);
+          setPositionMs(0);
+          player.pause();
+          player.seekTo(0).catch(() => {});
         }
-      );
+      });
+      player.setPlaybackRate(playbackRate);
+      player.play();
 
-      soundRef.current = sound;
+      playerRef.current = player;
       setIsPlaying(true);
     } catch (err) {
       console.error('Error playing voice note:', err);
@@ -87,12 +90,12 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ audioUrl, isOu
     }
   };
 
-  const togglePlaybackRate = async () => {
+  const togglePlaybackRate = () => {
     const nextRate: 1 | 1.5 | 2 = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
     setPlaybackRate(nextRate);
-    if (soundRef.current) {
+    if (playerRef.current) {
       try {
-        await soundRef.current.setRateAsync(nextRate, true);
+        playerRef.current.setPlaybackRate(nextRate);
       } catch (err) {
         console.error('Error changing playback rate:', err);
       }
